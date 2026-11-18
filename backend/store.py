@@ -65,6 +65,12 @@ def initialize(directory: Path = DATA) -> None:
         db.execute(
             "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT)"
         )
+        db.execute("""CREATE TABLE IF NOT EXISTS decisions(
+            claim_id TEXT PRIMARY KEY REFERENCES claims, outcome TEXT NOT NULL,
+            cents INTEGER NOT NULL, reason TEXT NOT NULL, section TEXT NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS payments(
+            claim_id TEXT PRIMARY KEY REFERENCES decisions, cents INTEGER NOT NULL,
+            handler_id TEXT, paid_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
         if not db.execute("SELECT 1 FROM settings LIMIT 1").fetchone():
             seed(db, directory)
 
@@ -84,7 +90,22 @@ def claim_row(db: sqlite3.Connection, claim_id: str) -> sqlite3.Row:
 
 def detail(db: sqlite3.Connection, claim_id: str) -> dict:
     row = claim_row(db, claim_id)
-    return {**json.loads(row["evidence"]), "status": row["status"]}
+    decision = db.execute(
+        """SELECT outcome, cents / 100.0 AS payout, reason, section
+        FROM decisions WHERE claim_id=?""",
+        (claim_id,),
+    ).fetchone()
+    payment = db.execute(
+        """SELECT cents / 100.0 AS amount, handler_id, paid_at
+        FROM payments WHERE claim_id=?""",
+        (claim_id,),
+    ).fetchone()
+    return {
+        **json.loads(row["evidence"]),
+        "status": row["status"],
+        "decision": dict(decision) if decision else None,
+        "payment": dict(payment) if payment else None,
+    }
 
 
 def queue(db: sqlite3.Connection) -> list[dict]:

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
-from backend import store
+from backend import settlement, store
 
 
 @asynccontextmanager
@@ -15,6 +15,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="UnderCover", lifespan=lifespan)
+app.include_router(settlement.router)
 
 
 @app.get("/api/health", operation_id="health")

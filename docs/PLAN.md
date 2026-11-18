@@ -23,10 +23,10 @@ Record the outcome, proposed payout, two- or three-sentence explanation and poli
 | Approve, payout over $1,000 | Waiting for sign-off, with approved amount and reason | Once a handler signs off and the simulated payment is recorded |
 | Decline or refer | Decided, with the outcome and its reason | As soon as the decision is recorded |
 
-- [ ] With an in-progress test claim, posting a decision to `POST /api/claims/{id}/decision` persists the outcome, reason, section and payout. Declines and referrals carry zero payout. An invalid outcome or a missing required field returns 422.
-- [ ] For a $1,000.00 approval, `POST /api/claims/{id}/payment` with that amount succeeds without sign-off. For $1,000.01, the same call returns 409, writes zero payments, and leaves the claim waiting for sign-off. Trying a smaller amount also fails.
-- [ ] `POST /api/claims/{id}/sign-off` records the selected handler and releases the exact approved payment through the same payment checks. The response shows **Decided** and the paid amount. Duplicate or simultaneous requests produce only one payment.
-- [ ] Direct API tests also block payment before a decision, after a decline or referral, and for an amount different from the approval. An agent cannot replace a saved approval to get around the limit. `npm run check:python` passes.
+- [x] With an in-progress test claim, posting a decision to `POST /api/claims/{id}/decision` persists the outcome, reason, section and payout. Declines and referrals carry zero payout. An invalid outcome or a missing required field returns 422.
+- [x] For a $1,000.00 approval, `POST /api/claims/{id}/payment` with that amount succeeds without sign-off. For $1,000.01, the same call returns 409, writes zero payments, and leaves the claim waiting for sign-off. Trying a smaller amount also fails.
+- [x] `POST /api/claims/{id}/sign-off` records the selected handler and releases the exact approved payment through the same payment checks. The response shows **Decided** and the paid amount. Duplicate or simultaneous requests produce only one payment.
+- [x] Direct API tests also block payment before a decision, after a decline or referral, and for an amount different from the approval. An agent cannot replace a saved approval to get around the limit. `npm run check:python` passes.
 
 ## Phase 3. Have the agent decide one claim
 
