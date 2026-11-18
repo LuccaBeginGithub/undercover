@@ -59,7 +59,7 @@ Replace the React health screen with a queue and a full claim view. Put the evid
 
 Drive the React app, FastAPI backend and SQLite database together with Playwright. Substitute a scripted model at the model boundary so the tests cover real decisions and payment writes reproducibly. Keep the test database isolated from the handler's queue. Comparing model accuracy against handler decisions remains a later evaluation.
 
-- [ ] `npm run e2e` passes for straight-through approval, approval awaiting sign-off, decline and referral. The sign-off case checks the unpaid record before the click and the single paid record after a reload.
-- [ ] From the repo root, `uv sync` and `npm install` succeed. `npm run dev` serves the API and dashboard. Use Playwright MCP to revisit the queue, a claim with its activity, and the instructions page through the Vite proxy.
-- [ ] `npm run check` exits 0 with Ruff, Pyright, pytest, Prettier, ESLint, TypeScript, Vitest and Playwright passing. Python and TypeScript meet their existing 80% coverage thresholds. New scripts run on Windows and macOS.
-- [ ] At the end of each implementation phase, tick the verified criteria, update `docs/STATUS.md` and commit with the pre-commit hook enabled. The final status includes the commands to run the pilot and its checks, how to configure the OpenRouter key and model override, and how to complete a sign-off.
+- [x] `npm run e2e` passes for straight-through approval, approval awaiting sign-off, decline and referral. The sign-off case checks the unpaid record before the click and the single paid record after a reload.
+- [x] From the repo root, `uv sync` and `npm install` succeed. `npm run dev` serves the API and dashboard. Use Playwright MCP to revisit the queue, a claim with its activity, and the instructions page through the Vite proxy.
+- [x] `npm run check` exits 0 with Ruff, Pyright, pytest, Prettier, ESLint, TypeScript, Vitest and Playwright passing. Python and TypeScript meet their existing 80% coverage thresholds. New scripts run on Windows and macOS.
+- [x] At the end of each implementation phase, tick the verified criteria, update `docs/STATUS.md` and commit with the pre-commit hook enabled. The final status includes the commands to run the pilot and its checks, how to configure the OpenRouter key and model override, and how to complete a sign-off.

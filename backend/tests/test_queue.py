@@ -23,7 +23,7 @@ def test_seed_and_restart(tmp_path, monkeypatch):
     store.initialize(tmp_path)
     with TestClient(app) as client:
         claims = client.get("/api/claims").json()
-        seeds = json.loads((tmp_path / "claims.json").read_text())
+        seeds = json.loads((tmp_path / "claims.json").read_text(encoding="utf-8"))
         assert len(claims) == len(seeds) == 25
         assert [c["claim_id"] for c in claims] == sorted(c["claim_id"] for c in seeds)
         assert {c["status"] for c in claims} == {"waiting"}
