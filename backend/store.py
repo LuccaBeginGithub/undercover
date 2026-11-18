@@ -71,6 +71,12 @@ def initialize(directory: Path = DATA) -> None:
         db.execute("""CREATE TABLE IF NOT EXISTS payments(
             claim_id TEXT PRIMARY KEY REFERENCES decisions, cents INTEGER NOT NULL,
             handler_id TEXT, paid_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS reviews(
+            claim_id TEXT PRIMARY KEY REFERENCES claims,
+            thread_id TEXT UNIQUE NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS activity(
+            id INTEGER PRIMARY KEY, claim_id TEXT REFERENCES claims,
+            message TEXT NOT NULL, recorded_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
         if not db.execute("SELECT 1 FROM settings LIMIT 1").fetchone():
             seed(db, directory)
 
@@ -116,3 +122,9 @@ def queue(db: sqlite3.Connection) -> list[dict]:
         json_extract(evidence, '$.amount_claimed') AS amount_claimed
         FROM claims ORDER BY id""")
     return [dict(row) for row in rows]
+
+
+def event(db: sqlite3.Connection, claim_id: str, message: str):
+    db.execute(
+        "INSERT INTO activity(claim_id,message) VALUES (?,?)", (claim_id, message)
+    )

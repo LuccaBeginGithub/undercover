@@ -1,6 +1,7 @@
 """The UnderCover Agent."""
 
 import os
+from collections.abc import Callable
 from typing import Literal
 
 import httpx
@@ -25,7 +26,7 @@ def backend() -> httpx.Client:
     )
 
 
-def claim_tools(client: httpx.Client, claim_id: str):
+def claim_tools(client: httpx.Client, claim_id: str, on_step: Callable[[str], None]):
     path = f"/api/claims/{claim_id}"
 
     @tool
@@ -33,6 +34,7 @@ def claim_tools(client: httpx.Client, claim_id: str):
         """Read the assigned claim, documents, customer history, policy and plan."""
         response = client.get(path)
         response.raise_for_status()
+        on_step("Read claim, documents, policy and history.")
         return response.json()
 
     @tool
@@ -40,6 +42,7 @@ def claim_tools(client: httpx.Client, claim_id: str):
         """Read the full policy wording used for this review."""
         response = client.get("/api/policy-wording")
         response.raise_for_status()
+        on_step("Read the policy wording.")
         return response.json()
 
     def submit(action: str, body: dict) -> dict:
@@ -87,14 +90,20 @@ def model() -> ChatOpenAI:
     )
 
 
-def run(claim_id: str, thread_id: str, llm: BaseChatModel | None = None) -> str:
+def run(
+    claim_id: str,
+    thread_id: str,
+    llm: BaseChatModel | None = None,
+    *,
+    on_step: Callable[[str], None] = lambda _step: None,
+) -> str:
     """Run the agent on one claim and return its final reply."""
     with backend() as client:
         instructions = client.get("/api/instructions")
         instructions.raise_for_status()
         agent = create_agent(
             llm or model(),
-            tools=claim_tools(client, claim_id),
+            tools=claim_tools(client, claim_id, on_step),
             system_prompt=instructions.json(),
         )
         result = agent.invoke(

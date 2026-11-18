@@ -58,6 +58,9 @@ def record_decision(claim_id: str, decision: Decision) -> dict:
                 if cents > store.setting(db, "limit_cents")
                 else "in_progress"
             )
+        store.event(db, claim_id, f"Decision recorded: {decision.outcome}.")
+        if status == "waiting_for_sign_off":
+            store.event(db, claim_id, "Payment is waiting for handler sign-off.")
         set_status(db, claim_id, status)
         return store.detail(db, claim_id)
 
@@ -71,11 +74,13 @@ def pay(db: sqlite3.Connection, claim_id: str, cents: int, handler_id: str | Non
         raise HTTPException(409, "Payment must match the approved amount.")
     if cents > store.setting(db, "limit_cents") and handler_id is None:
         raise HTTPException(409, "Handler sign-off is required.")
-    db.execute(
+    inserted = db.execute(
         "INSERT INTO payments(claim_id,cents,handler_id) VALUES (?,?,?) "
         "ON CONFLICT(claim_id) DO NOTHING",
         (claim_id, cents, handler_id),
     )
+    if inserted.rowcount:
+        store.event(db, claim_id, "Simulated payment recorded.")
     set_status(db, claim_id, "decided")
 
 
@@ -102,5 +107,6 @@ def sign_off(claim_id: str, signoff: SignOff) -> dict:
         cents = db.execute(
             "SELECT cents FROM decisions WHERE claim_id=?", (claim_id,)
         ).fetchone()[0]
+        store.event(db, claim_id, f"Signed off by {signoff.handler_id}.")
         pay(db, claim_id, cents, signoff.handler_id)
         return store.detail(db, claim_id)

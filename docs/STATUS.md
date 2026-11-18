@@ -5,3 +5,5 @@ The FastAPI backend seeds SQLite with the 25 pilot claims, linked evidence, poli
 Decisions, simulated payments and handler sign-off are stored transactionally. Direct API tests cover the $1,000 boundary, duplicate payment and concurrent sign-off.
 
 The agent reads the instructions, claim and wording through FastAPI. Scripted LangChain runs verify approve, decline, refer and sign-off behavior without calling OpenRouter.
+
+Start a background review with `POST /api/claims/{claim_id}/run` and follow `/activity`. The pilot uses one backend process. An interrupted review returns to waiting or finishes its saved approval under the same payment rules.

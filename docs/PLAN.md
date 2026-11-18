@@ -41,10 +41,10 @@ Keep the existing LangChain `create_agent` and `run(claim_id, thread_id)` entry 
 
 Add a start operation that moves a waiting claim to **In progress**, allocates a thread ID and runs the agent in the background. Save short, ordered activity entries for observable actions such as reading documents, checking wording and recording a decision. Let the dashboard poll for these entries while a run is active.
 
-- [ ] `POST /api/claims/{id}/run` returns 202 with a thread ID before a paused stub finishes. A concurrent start for the same claim returns 409 and starts no second agent.
-- [ ] While the stub is paused after a tool call, `GET /api/claims/{id}/activity` already shows the completed step. After release, the entries are in execution order, belong to that claim and agree with its stored outcome and payment status.
-- [ ] A stub failure appears in the activity. A failed run with no decision can be started again. A failure after saving a decision preserves it and allows any outstanding payment step to finish under the original sign-off rules, exactly once.
-- [ ] `npm run check:python` passes. An OpenAPI contract test verifies a unique explicit operation ID, a one-line docstring and required inputs for every API operation.
+- [x] `POST /api/claims/{id}/run` returns 202 with a thread ID before a paused stub finishes. A concurrent start for the same claim returns 409 and starts no second agent.
+- [x] While the stub is paused after a tool call, `GET /api/claims/{id}/activity` already shows the completed step. After release, the entries are in execution order, belong to that claim and agree with its stored outcome and payment status.
+- [x] A stub failure appears in the activity. A failed run with no decision can be started again. A failure after saving a decision preserves it and allows any outstanding payment step to finish under the original sign-off rules, exactly once.
+- [x] `npm run check:python` passes. An OpenAPI contract test verifies a unique explicit operation ID, a one-line docstring and required inputs for every API operation.
 
 ## Phase 5. Give handlers the queue, claim detail and instructions
 

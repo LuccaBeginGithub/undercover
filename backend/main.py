@@ -1,21 +1,26 @@
 """The UnderCover backend."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
 
-from backend import settlement, store
+from backend import reviews, settlement, store
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
+async def lifespan(app: FastAPI):
     store.initialize()
-    yield
+    reviews.recover_interrupted()
+    with ThreadPoolExecutor() as workers:
+        app.state.workers = workers
+        yield
 
 
 app = FastAPI(title="UnderCover", lifespan=lifespan)
 app.include_router(settlement.router)
+app.include_router(reviews.router)
 
 
 @app.get("/api/health", operation_id="health")
