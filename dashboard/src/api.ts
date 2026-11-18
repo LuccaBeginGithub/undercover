@@ -1,0 +1,57 @@
+import { useEffect, useState } from "react";
+
+export async function api<T>(path: string, options?: RequestInit): Promise<T> {
+  const response = await fetch("/api/" + path, options);
+  if (!response.ok) {
+    const error: unknown = await response.json().catch(() => null);
+    const detail =
+      error && typeof error === "object" && "detail" in error
+        ? error.detail
+        : null;
+    throw new Error(
+      typeof detail === "string" ? detail : "The request failed. Try again.",
+    );
+  }
+  return (await response.json()) as T;
+}
+
+export function useResource<T>(load: () => Promise<T>, interval = 0) {
+  const [data, setData] = useState<T>();
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const result = await load();
+        if (active) {
+          setData(result);
+          setError("");
+        }
+      } catch (e) {
+        if (active)
+          setError(
+            e instanceof Error ? e.message : "Unable to reach UnderCover.",
+          );
+      } finally {
+        if (active && interval)
+          timer = setTimeout(() => {
+            void refresh();
+          }, interval);
+      }
+    }
+    void refresh();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [load, interval, revision]);
+  return {
+    data,
+    error,
+    refresh: () => {
+      setRevision((v) => v + 1);
+    },
+  };
+}

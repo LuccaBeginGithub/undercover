@@ -1,0 +1,91 @@
+export const statuses = {
+  waiting: "Waiting",
+  in_progress: "In progress",
+  waiting_for_sign_off: "Waiting for sign-off",
+  decided: "Decided",
+};
+export type Status = keyof typeof statuses;
+export interface QueueRow {
+  claim_id: string;
+  customer_name: string;
+  claim_type: string;
+  submitted_on: string;
+  amount_claimed: number;
+  status: Status;
+}
+export interface Claim extends Omit<QueueRow, "customer_name"> {
+  summary: string;
+  story: string;
+  incident_date: string;
+  incident_location: string;
+  items: { description: string; category: string; amount: number }[];
+  documents: { name: string; type: string; content: string }[];
+  policy: {
+    policy_id: string;
+    plan: string;
+    add_ons: string[];
+    travelers: string[];
+    purchased_on: string;
+    sold_through: string;
+    status: string;
+    trip: {
+      destination: string;
+      departs_on: string;
+      returns_on: string;
+      trip_cost: number;
+    };
+  };
+  customer: {
+    customer_id: string;
+    name: string;
+    email: string;
+    phone: string;
+    date_of_birth: string;
+    customer_since: string;
+    address: Record<string, string>;
+    previous_claims: {
+      claim_id: string;
+      filed_on: string;
+      incident_date: string;
+      claim_type: string;
+      summary: string;
+      outcome: string;
+      amount_paid: number;
+    }[];
+  };
+  plan: Record<string, string | number>;
+  decision: {
+    outcome: "approve" | "decline" | "refer";
+    payout: number;
+    reason: string;
+    section: string;
+  } | null;
+  payment: {
+    amount: number;
+    handler_id: string | null;
+    paid_at: string;
+  } | null;
+}
+export interface Step {
+  id: number;
+  recorded_at: string;
+  message: string;
+}
+export interface Handler {
+  handler_id: string;
+  name: string;
+  can_approve_over_limit: boolean;
+}
+export const money = (value: number) =>
+  new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(
+    value,
+  );
+export const label = (value: string) =>
+  value.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
+export const date = (value: string) =>
+  new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(value));

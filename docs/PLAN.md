@@ -50,10 +50,10 @@ Add a start operation that moves a waiting claim to **In progress**, allocates a
 
 Replace the React health screen with a queue and a full claim view. Put the evidence, live activity, decision, cited reason and payment status together so a handler can review an approval before signing. Display the instructions read-only. Follow the brand's type, colors, rounded panels and USD formatting, with a text label for each status.
 
-- [ ] Using Playwright MCP at `http://localhost:5173`, open the queue on fresh data and see 25 waiting claims. Open CLM-1001 and match its story, items, documents, policy, history and $420.00 requested amount to the API response.
-- [ ] With a controlled stub run, click **Start review** and see **In progress** and a new activity entry before completion. The finished claim shows the outcome, explanation and policy section. Returning to the queue or refreshing preserves the result.
-- [ ] In Playwright MCP, open a claim waiting for sign-off. Verify the approved amount, select a handler and sign off. The detail and queue show **Decided**, with one simulated payment. A referred claim instead shows the evidence or judgment needed.
-- [ ] Open the instructions screen and compare its read-only text with `GET /api/instructions`. Check keyboard access, readable status labels and USD formatting in light and dark mode. `npm run check:ts` passes strict typing, formatting, lint and component tests, including loading and API failure states.
+- [x] Using Playwright MCP at `http://localhost:5173`, open the queue on fresh data and see 25 waiting claims. Open CLM-1001 and match its story, items, documents, policy, history and $420.00 requested amount to the API response.
+- [x] With a controlled stub run, click **Start review** and see **In progress** and a new activity entry before completion. The finished claim shows the outcome, explanation and policy section. Returning to the queue or refreshing preserves the result.
+- [x] In Playwright MCP, open a claim waiting for sign-off. Verify the approved amount, select a handler and sign off. The detail and queue show **Decided**, with one simulated payment. A referred claim instead shows the evidence or judgment needed.
+- [x] Open the instructions screen and compare its read-only text with `GET /api/instructions`. Check keyboard access, readable status labels and USD formatting in light and dark mode. `npm run check:ts` passes strict typing, formatting, lint and component tests, including loading and API failure states.
 
 ## Phase 6. Verify the pilot from the handler's desk
 

@@ -7,3 +7,5 @@ Decisions, simulated payments and handler sign-off are stored transactionally. D
 The agent reads the instructions, claim and wording through FastAPI. Scripted LangChain runs verify approve, decline, refer and sign-off behavior without calling OpenRouter.
 
 Start a background review with `POST /api/claims/{claim_id}/run` and follow `/activity`. The pilot uses one backend process. An interrupted review returns to waiting or finishes its saved approval under the same payment rules.
+
+The dashboard displays the queue, claim evidence, decisions, simulated payments, live activity and read-only instructions. Browser checks passed on an isolated backend with a scripted model, including sign-off and a referral.
