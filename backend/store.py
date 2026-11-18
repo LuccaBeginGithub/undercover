@@ -1,0 +1,97 @@
+"""SQLite storage for the claims pilot."""
+
+import json
+import os
+import sqlite3
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from decimal import Decimal
+from pathlib import Path
+
+from fastapi import HTTPException
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA = ROOT / "data"
+
+
+@contextmanager
+def database(*, write: bool = False) -> Iterator[sqlite3.Connection]:
+    path = os.environ.get("UNDERCOVER_DB", str(ROOT / "undercover.sqlite3"))
+    with closing(sqlite3.connect(path)) as db, db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
+        db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+        yield db
+
+
+def seed(db: sqlite3.Connection, directory: Path) -> None:
+    def read(name: str):
+        return json.loads((directory / name).read_text(encoding="utf-8"))
+
+    policies = {p["policy_id"]: p for p in read("policies.json")}
+    customers = {c["customer_id"]: c for c in read("customers.json")}
+    plans = {p["plan"]: p for p in read("plans.json")["plans"]}
+    for record in read("claims.json"):
+        policy = policies[record["policy_id"]]
+        customer = customers[record["customer_id"]]
+        record.pop("status")
+        evidence = {
+            **record,
+            "customer": customer,
+            "policy": policy,
+            "plan": plans[policy["plan"]],
+        }
+        db.execute(
+            "INSERT INTO claims(id, evidence) VALUES (?,?)",
+            (record["claim_id"], json.dumps(evidence)),
+        )
+    company = read("company.json")
+    settings = {
+        "handlers": read("handlers.json"),
+        "limit_cents": int(Decimal(str(company["payout_approval_limit"])) * 100),
+        "wording": (directory / "policy_wording.md").read_text(encoding="utf-8"),
+    }
+    db.executemany(
+        "INSERT INTO settings VALUES (?,?)",
+        [(key, json.dumps(value)) for key, value in settings.items()],
+    )
+
+
+def initialize(directory: Path = DATA) -> None:
+    with database(write=True) as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS claims(
+            id TEXT PRIMARY KEY, evidence TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'waiting')""")
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT)"
+        )
+        if not db.execute("SELECT 1 FROM settings LIMIT 1").fetchone():
+            seed(db, directory)
+
+
+def setting(db: sqlite3.Connection, key: str):
+    return json.loads(
+        db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()[0]
+    )
+
+
+def claim_row(db: sqlite3.Connection, claim_id: str) -> sqlite3.Row:
+    row = db.execute("SELECT * FROM claims WHERE id=?", (claim_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Claim not found.")
+    return row
+
+
+def detail(db: sqlite3.Connection, claim_id: str) -> dict:
+    row = claim_row(db, claim_id)
+    return {**json.loads(row["evidence"]), "status": row["status"]}
+
+
+def queue(db: sqlite3.Connection) -> list[dict]:
+    rows = db.execute("""SELECT id AS claim_id, status,
+        json_extract(evidence, '$.customer.name') AS customer_name,
+        json_extract(evidence, '$.claim_type') AS claim_type,
+        json_extract(evidence, '$.submitted_on') AS submitted_on,
+        json_extract(evidence, '$.amount_claimed') AS amount_claimed
+        FROM claims ORDER BY id""")
+    return [dict(row) for row in rows]

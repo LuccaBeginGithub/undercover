@@ -1,11 +1,57 @@
 """The UnderCover backend."""
 
+from contextlib import asynccontextmanager
+from pathlib import Path
+
 from fastapi import FastAPI
 
-app = FastAPI(title="UnderCover")
+from backend import store
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    store.initialize()
+    yield
+
+
+app = FastAPI(title="UnderCover", lifespan=lifespan)
 
 
 @app.get("/api/health", operation_id="health")
 def health() -> dict[str, str]:
     """Check that the backend is running."""
     return {"status": "ok"}
+
+
+@app.get("/api/claims", operation_id="list_claims")
+def list_claims() -> list[dict]:
+    """List the claims in queue order."""
+    with store.database() as db:
+        return store.queue(db)
+
+
+@app.get("/api/claims/{claim_id}", operation_id="read_claim")
+def read_claim(claim_id: str) -> dict:
+    """Read the claim, supporting evidence and policy terms."""
+    with store.database() as db:
+        return store.detail(db, claim_id)
+
+
+@app.get("/api/policy-wording", operation_id="read_wording")
+def read_wording() -> str:
+    """Read the full policy wording."""
+    with store.database() as db:
+        return store.setting(db, "wording")
+
+
+@app.get("/api/instructions", operation_id="read_instructions")
+def read_instructions() -> str:
+    """Read the agent's current instructions."""
+    return Path(__file__).with_name("instructions.md").read_text(encoding="utf-8")
+
+
+@app.get("/api/handlers", operation_id="list_handlers")
+def list_handlers() -> list[dict]:
+    """List the claims handlers."""
+    with store.database() as db:
+        return store.setting(db, "handlers")

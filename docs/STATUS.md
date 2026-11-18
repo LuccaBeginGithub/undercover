@@ -1,10 +1,3 @@
 # Status
 
-A hello-world skeleton with every check in place:
-
-- `backend/`: one route, `GET /api/health`
-- `agent/`: the entry point `run(claim_id, thread_id)`, with one tool that calls the health route
-- `dashboard/`: one page that shows whether the backend is up
-- `e2e/`: one test of that page
-
-Nothing of UnderCover is built yet. Update this file as you build.
+The FastAPI backend seeds SQLite with the 25 pilot claims, linked evidence, policy wording and handlers. The queue, claim detail and agent instructions are available under `/api`. Run `npm run dev` to start the backend and dashboard. Phase 1 passes `npm run check:python`.
