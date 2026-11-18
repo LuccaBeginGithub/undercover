@@ -32,10 +32,10 @@ Record the outcome, proposed payout, two- or three-sentence explanation and poli
 
 Keep the existing LangChain `create_agent` and `run(claim_id, thread_id)` entry point. Fetch the instructions over HTTP. Give the agent tools to read the assigned claim and wording, record its decision and request payment. Sign-off belongs to the handler. Instruct the agent to check coverage and evidence, apply per-item limits, recoveries, deductibles and benefit caps in policy order, and cite the section supporting its conclusion. When required evidence is missing, it should explain what a handler needs to resolve.
 
-- [ ] Scripted model tests exercise the entry point through the backend API and verify the claim ID, thread ID, instructions and tool results. The agent has no filesystem, database, generic HTTP or sign-off tool.
-- [ ] On an invented Premium baggage claim with a single eligible $400 item, a $40 carrier recovery and a $50 deductible, the example in the test applies the $300 item limit first. The stub submits $210.00, a two- or three-sentence reason and the relevant policy sections. The backend records the decision and payment.
-- [ ] Stub scenarios exercise a decline, a referral for missing evidence, and an approval above the limit. The last run finishes with the proposed amount visible and payment pending. Check the instructions against these examples separately from testing the scripted tool calls.
-- [ ] `npm run check:python` passes using the stub model. Configuration tests verify OpenRouter, `openai/gpt-6-luna` with low reasoning effort by default, and the `MODEL_NAME` override. Automated tests require no provider key.
+- [x] Scripted model tests exercise the entry point through the backend API and verify the claim ID, thread ID, instructions and tool results. The agent has no filesystem, database, generic HTTP or sign-off tool.
+- [x] On an invented Premium baggage claim with a single eligible $400 item, a $40 carrier recovery and a $50 deductible, the example in the test applies the $300 item limit first. The stub submits $210.00, a two- or three-sentence reason and the relevant policy sections. The backend records the decision and payment.
+- [x] Stub scenarios exercise a decline, a referral for missing evidence, and an approval above the limit. The last run finishes with the proposed amount visible and payment pending. Check the instructions against these examples separately from testing the scripted tool calls.
+- [x] `npm run check:python` passes using the stub model. Configuration tests verify OpenRouter, `openai/gpt-6-luna` with low reasoning effort by default, and the `MODEL_NAME` override. Automated tests require no provider key.
 
 ## Phase 4. Start a run and show its progress
 
