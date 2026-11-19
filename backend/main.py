@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
+from starlette.concurrency import run_in_threadpool
 
 from backend import references, reviews, settlement, store
 
@@ -13,9 +14,12 @@ from backend import references, reviews, settlement, store
 async def lifespan(app: FastAPI):
     store.initialize()
     reviews.recover_interrupted()
-    with ThreadPoolExecutor() as workers:
-        app.state.workers = workers
+    workers = ThreadPoolExecutor()
+    app.state.workers = workers
+    try:
         yield
+    finally:
+        await run_in_threadpool(workers.shutdown)
 
 
 app = FastAPI(title="UnderCover", lifespan=lifespan)

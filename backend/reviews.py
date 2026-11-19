@@ -9,15 +9,25 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from agent import main as agent
+from agent import queue as queue_agent
 from backend import queue_state, settlement, store
 
 router = APIRouter(prefix="/api/claims/{claim_id}")
 queue_router = APIRouter(prefix="/api/queue-review")
+run_router = APIRouter(prefix="/runs/{run_id}")
 logger = logging.getLogger(__name__)
 
 
 class CappedReview(BaseModel):
     max_claims: Annotated[int, Field(strict=True, gt=0)]
+
+
+class QueuePlan(BaseModel):
+    claim_ids: list[str]
+
+
+class QueueWork(BaseModel):
+    claim_id: str
 
 
 def finish(db: sqlite3.Connection, claim_id: str, message: str) -> bool:
@@ -77,24 +87,48 @@ def queue_running(db: sqlite3.Connection) -> bool:
     return progress is not None and progress["status"] == "running"
 
 
-def review_queue(run_id: str):
+def review_queue(run_id: str, target: int):
     status = "interrupted"
     try:
-        with store.database(write=True) as db:
-            candidates = queue_state.eligible(db, run_id)
-            claim_ids = [
-                row["claim_id"] for row in candidates["waiting"][: candidates["target"]]
-            ]
-            queue_state.set_plan(db, run_id, claim_ids)
-        for claim_id in claim_ids:
-            with store.database(write=True) as db:
-                queue_state.admit(db, run_id, claim_id)
-                thread_id = begin(db, claim_id)
-            review(claim_id, thread_id)
+        queue_agent.run(run_id, target)
         status = "finished"
+    except Exception as exc:
+        logger.warning("Queue review %s stopped (%s)", run_id, type(exc).__name__)
     finally:
         with store.database(write=True) as db:
-            queue_state.complete(db, run_id, status, "Queue review finished.")
+            queue_state.complete(db, run_id, status, f"Queue review {status}.")
+
+
+@run_router.get("/waiting", operation_id="read_run_candidates")
+def read_candidates(run_id: str) -> dict:
+    """Read the waiting claims eligible for this queue run."""
+    with store.database() as db:
+        return queue_state.eligible(db, run_id)
+
+
+@run_router.put("/plan", operation_id="write_queue_plan")
+def write_plan(run_id: str, plan: QueuePlan) -> dict:
+    """Save the queue agent's ordered claim list."""
+    with store.database(write=True) as db:
+        queue_state.set_plan(db, run_id, plan.claim_ids)
+    return {"planned": len(plan.claim_ids)}
+
+
+@run_router.post("/work", operation_id="delegate_queue_claim")
+def delegate_claim(run_id: str, work: QueueWork) -> dict:
+    """Run a fresh claim agent for one item on the active to-do list."""
+    claim_id = work.claim_id
+    with store.database(write=True) as db:
+        queue_state.admit(db, run_id, claim_id)
+        thread_id = begin(db, claim_id)
+    review(claim_id, thread_id)
+    with store.database() as db:
+        saved = store.detail(db, claim_id)
+    outcome = saved["decision"]
+    result = "No decision saved. The claim is waiting for a retry."
+    if outcome is not None:
+        result = f"{outcome['outcome']}, ${outcome['payout']:,.2f}."
+    return {"claim_id": claim_id, "status": saved["status"], "result": result}
 
 
 @queue_router.get("", operation_id="read_queue_review")
@@ -121,7 +155,7 @@ def start_queue(request: Request, cap: int | None) -> dict:
         if store.has_active_reviews(db):
             raise HTTPException(409, "A review is already running.")
         run_id, target = queue_state.start(db, cap)
-    request.app.state.workers.submit(review_queue, run_id)
+    request.app.state.workers.submit(review_queue, run_id, target)
     return {
         "run_id": run_id,
         "status": "running",
@@ -157,3 +191,6 @@ def read_activity(claim_id: str) -> list[dict]:
             (claim_id,),
         )
         return [dict(row) for row in rows]
+
+
+queue_router.include_router(run_router)

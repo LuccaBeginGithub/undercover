@@ -1,9 +1,12 @@
 from decimal import Decimal
 from threading import Event
 
+import httpx
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
 
 from backend import queue_state, reviews, settlement, store
 from backend.main import app
@@ -11,6 +14,58 @@ from backend.main import app
 QUEUE = "/api/queue-review"
 FIRST = "CLM-1003"
 RETRY = "CLM-1004"
+
+
+class QueueModel(GenericFakeChatModel):
+    def _generate(self, messages, *args, **kwargs):
+        assert "Run the UnderCover claims queue" in messages[0].text
+        return super()._generate(messages, *args, **kwargs)
+
+    def bind_tools(self, tools, **kwargs):
+        assert {tool.name for tool in tools} == {
+            "list_waiting",
+            "write_todos",
+            "work_claim",
+        }
+        return self
+
+
+def call(name, args, call_id=None):
+    return AIMessage(
+        content="", tool_calls=[{"id": call_id or name, "name": name, "args": args}]
+    )
+
+
+def queue_model(monkeypatch, client, claim_ids):
+    messages = [
+        call("list_waiting", {}),
+        call("write_todos", {"claim_ids": claim_ids}),
+        *[
+            call("work_claim", {"claim_id": claim_id}, claim_id)
+            for claim_id in claim_ids
+        ],
+        AIMessage(content="Queue review finished."),
+    ]
+
+    def proxy(request):
+        response = client.request(
+            request.method,
+            request.url.path,
+            content=request.content,
+            headers=request.headers,
+        )
+        return httpx.Response(response.status_code, content=response.content)
+
+    monkeypatch.setattr(
+        reviews.agent,
+        "backend",
+        lambda: httpx.Client(
+            base_url="http://testserver", transport=httpx.MockTransport(proxy)
+        ),
+    )
+    monkeypatch.setattr(
+        reviews.agent, "model", lambda: QueueModel(messages=iter(messages))
+    )
 
 
 def save_decision(claim_id, payout):
@@ -51,6 +106,7 @@ def test_review_waiting_queue(tmp_path, monkeypatch):
             for c in client.get("/api/claims").json()
             if c["status"] == "waiting"
         ]
+        queue_model(monkeypatch, client, waiting)
         try:
             response = client.post(QUEUE)
             assert response.status_code == 202
@@ -100,6 +156,7 @@ def test_queue_retry_and_empty(tmp_path, monkeypatch):
         reviews.begin(db, RETRY)
     with TestClient(app) as client:
         assert client.get(QUEUE).json()["status"] == "interrupted"
+        queue_model(monkeypatch, client, [RETRY])
         assert client.post(QUEUE).json()["total"] == 1
     assert visited == [RETRY]
     with TestClient(app) as client:
@@ -109,8 +166,10 @@ def test_queue_retry_and_empty(tmp_path, monkeypatch):
 def test_capped_queue_plan(tmp_path, monkeypatch):
     monkeypatch.setenv("UNDERCOVER_DB", str(tmp_path / "capped.db"))
     started, release = Event(), Event()
+    visited = []
 
     def scripted(claim_id, thread_id, on_step):
+        visited.append((claim_id, thread_id))
         started.set()
         assert release.wait(5)
         save_decision(claim_id, 0)
@@ -119,6 +178,8 @@ def test_capped_queue_plan(tmp_path, monkeypatch):
     with TestClient(app) as client:
         for body in ({}, {"max_claims": 0}, {"max_claims": 1.5}, {"max_claims": "5"}):
             assert client.post(QUEUE + "/capped", json=body).status_code == 422
+        chosen = [f"CLM-{number}" for number in range(1025, 1020, -1)]
+        queue_model(monkeypatch, client, chosen)
         result = client.post(QUEUE + "/capped", json={"max_claims": 5})
         try:
             assert result.status_code == 202
@@ -126,6 +187,7 @@ def test_capped_queue_plan(tmp_path, monkeypatch):
             running = client.get(QUEUE).json()
             assert running["run_id"] == result.json()["run_id"]
             assert running["total"] == 5
+            assert [item["claim_id"] for item in running["items"]] == chosen
             assert [item["state"] for item in running["items"]] == [
                 "in_progress",
                 "todo",
@@ -143,6 +205,8 @@ def test_capped_queue_plan(tmp_path, monkeypatch):
         done = client.get(QUEUE).json()
         assert done["run_id"] == result.json()["run_id"]
         assert [item["state"] for item in done["items"]] == ["done"] * 5
+        assert [claim_id for claim_id, _ in visited] == chosen
+        assert len({thread_id for _, thread_id in visited}) == 5
         assert (
             sum(row["status"] == "waiting" for row in client.get("/api/claims").json())
             == 20
