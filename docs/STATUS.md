@@ -12,7 +12,17 @@ npm install
 npm run dev
 ```
 
-Open [the claims queue](http://localhost:5173). The backend serves [API documentation](http://127.0.0.1:8000/docs). To run the live agent, set `OPENROUTER_API_KEY` in the root `.env` before starting the backend. It defaults to `openai/gpt-6-luna` with low reasoning effort. Set `MODEL_NAME` in the same file to choose another OpenRouter model with tool support, such as `openrouter/free`.
+Open [the claims queue](http://localhost:5173). The backend serves [API documentation](http://127.0.0.1:8000/docs).
+
+### Configure the agent model
+
+Set `OPENROUTER_API_KEY` and `MODEL_NAME` in the repository-root `.env`. To use DeepSeek V4.1 Flash 1017 for the pilot, add this model setting.
+
+```dotenv
+MODEL_NAME=deepseek/deepseek-v4.1-flash-1017
+```
+
+Restart the backend after editing `.env`. The agent uses the configured model for both queue processing and single-claim reviews. When `MODEL_NAME` is unset or empty, the agent uses `openai/gpt-6-luna` with low reasoning effort. The fallback is defined in [agent/main.py](../agent/main.py).
 
 ## Process the queue
 
