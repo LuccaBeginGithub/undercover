@@ -10,6 +10,7 @@ export default defineConfig({
   webServer: [
     {
       command: "uv run -m e2e.pilot_server --port 8011",
+      env: { PILOT_TEST_DELAY: "0.4" },
       url: apiURL + "/api/health",
       reuseExistingServer: false,
     },

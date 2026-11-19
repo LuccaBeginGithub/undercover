@@ -68,9 +68,19 @@ function route(hash: string) {
 }
 function serve() {
   let claim = { ...original };
+  let queueReview: unknown = null;
   const fetcher = vi.fn((url: string, options?: RequestInit) => {
     let body: unknown;
-    if (url.endsWith("/run")) {
+    if (url.endsWith("/queue-review")) {
+      if (options?.method === "POST")
+        queueReview = {
+          status: "running",
+          total: 1,
+          attempted: 0,
+          needs_retry: 0,
+        };
+      body = queueReview;
+    } else if (url.endsWith("/run")) {
       claim = {
         ...claim,
         status: "waiting_for_sign_off",
@@ -101,7 +111,7 @@ function serve() {
     else if (url.endsWith("/claims")) body = [row];
     else if (url.endsWith("/instructions")) body = "Apply the policy wording.";
     else body = claim;
-    return Promise.resolve(Response.json(body ?? {}));
+    return Promise.resolve(Response.json(body === undefined ? {} : body));
   });
   vi.stubGlobal("fetch", fetcher);
   return fetcher;
@@ -152,4 +162,18 @@ it("recovers from an API failure", async () => {
   expect(alert.textContent).toContain("Queue unavailable");
   fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("TEST-01")).toBeDefined();
+});
+
+it("starts the queue once and shows the running progress", async () => {
+  const fetcher = serve();
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Process queue" }));
+  expect(await screen.findByText(/0 of 1 attempted/)).toBeDefined();
+  expect(
+    fetcher.mock.calls.filter(([, options]) => options?.method === "POST"),
+  ).toEqual([["/api/queue-review", { method: "POST" }]]);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "Processing queue…" })
+      .disabled,
+  ).toBe(true);
 });

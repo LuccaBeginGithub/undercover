@@ -76,6 +76,6 @@ Add a queue-level start operation. Capture the waiting claims when a handler sta
 
 Add **Process queue** above the claims table and show progress there. The action applies to all waiting claims even when the table is filtered. Handlers can open claim details or sign off eligible payments while the queue runs.
 
-- [ ] The dashboard sends one start request, shows progress through reload, and disables the action when a review is running or no claims are waiting. The progress summary identifies claims that need retry.
-- [ ] A Playwright test processes the waiting queue with a scripted model. Every waiting claim gets a decision, and an approval above $1,000 remains unpaid until sign-off.
-- [ ] `npm run check` passes and the run guide explains how to process the queue.
+- [x] The dashboard sends one start request, shows progress through reload, and disables the action when a review is running or no claims are waiting. The progress summary shows how many claims need retry.
+- [x] A Playwright test processes the waiting queue with a scripted model. Every waiting claim gets a decision, and an approval above $1,000 remains unpaid until sign-off.
+- [x] `npm run check` passes and the run guide explains how to process the queue.

@@ -14,12 +14,12 @@ npm run dev
 
 Open [the claims queue](http://localhost:5173). The backend serves [API documentation](http://127.0.0.1:8000/docs). To run the live agent, set `OPENROUTER_API_KEY` in the root `.env` before starting the backend. It defaults to `openai/gpt-6-luna` with low reasoning effort. Set `MODEL_NAME` in the same file to choose another OpenRouter model with tool support, such as `openrouter/free`.
 
-## Review a claim
+## Process the queue
 
-1. Open a waiting claim and choose **Start review**. The activity list updates as the agent reads the evidence and policy wording and records its decision.
+1. Choose **Process queue** to start every waiting claim in queue order. The progress summary shows how many reviews have finished and how many claims are ready to retry. You can refresh the page or open a claim while the queue runs.
 2. Review the outcome, explanation and policy section. A decline or referral closes the review with zero payout. An approval up to and including $1,000.00 can be paid immediately.
 3. For a claim **Waiting for sign-off**, review the proposed amount, select a signing handler and choose **Sign off payment**. The backend records the handler and one simulated payment and marks the claim **Decided**.
-4. Open **Agent instructions** in the navigation to read the instructions in use. If a review fails before saving a decision, the activity explains the interruption and **Start review** becomes available again.
+4. For a failed review, open the claim to check its activity. Choose **Process queue** to retry waiting claims once the current run finishes. To review a single waiting claim, open it and choose **Start review**.
 
 ## Queue review API
 
@@ -31,4 +31,4 @@ Run `npm run check` for lint, formatting, types, unit tests, coverage and Playwr
 
 The full check passed on macOS with Python 3.12 and Node 26. The commands use cross-platform entry points. Windows execution remains unverified.
 
-The verified suite includes 18 Python tests, 3 dashboard component tests and 5 browser tests. Coverage was 99.63% for Python and 96.39% for TypeScript statements. Browser checks also covered keyboard navigation, light and dark mode, a live activity update and the result of sign-off after refresh. Model accuracy against the handlers' decisions is reserved for the evaluation build.
+The verified suite includes 20 Python tests, 4 dashboard component tests and 6 browser tests. Coverage was 99.68% for Python and 96.15% for TypeScript statements. The queue browser test checks progress after refresh, decisions on all waiting claims, and sign-off for an approval over $1,000. Browser checks also covered keyboard navigation, light and dark mode and a live activity update. Model accuracy against the handlers' decisions is reserved for the evaluation build.

@@ -57,6 +57,12 @@ class PilotModel(BaseChatModel):
                     "The loss falls within an exclusion. No payout is due.",
                     "Section 9",
                 ),
+                "CLM-1025": (
+                    "approve",
+                    1200,
+                    "The costs qualify. The payment awaits handler sign-off.",
+                    "Section 7",
+                ),
             }.get(
                 claim_id,
                 (

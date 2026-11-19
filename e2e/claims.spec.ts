@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { Claim } from "../dashboard/src/claims";
+import type { Claim, QueueRow } from "../dashboard/src/claims";
 
 async function openAndReview(page: Page, id: string) {
   await page.goto("/");
@@ -81,3 +81,44 @@ for (const [id, outcome, reason] of [
     },
   );
 }
+
+test("processes the full waiting queue with one action", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: "CLM-1025" })).toBeVisible();
+  const response = await page.request.get("/api/claims");
+  const claims = (await response.json()) as QueueRow[];
+  const waiting = claims.filter((claim) => claim.status === "waiting");
+  expect(waiting.length).toBeGreaterThan(1);
+  const count = String(waiting.length);
+
+  await page.getByRole("button", { name: /^Decided/ }).click();
+  await page.getByRole("button", { name: "Process queue" }).click();
+  await expect(page.getByRole("status")).toContainText(
+    "Queue review in progress",
+  );
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Processing queue…" }),
+  ).toBeDisabled();
+  await expect(page.getByRole("status")).toHaveText(
+    `Queue review finished · ${count} of ${count} attempted`,
+    { timeout: 25_000 },
+  );
+  await expect(
+    page.getByRole("button", { name: "Process queue" }),
+  ).toBeDisabled();
+  const reviewed = await Promise.all(
+    waiting.map((claim) => savedClaim(page, claim.claim_id)),
+  );
+  expect(reviewed.every((claim) => claim.decision !== null)).toBe(true);
+  const held = reviewed.find((claim) => claim.claim_id === "CLM-1025");
+  expect(held).toMatchObject({ status: "waiting_for_sign_off", payment: null });
+
+  await page.getByRole("link", { name: "CLM-1025" }).click();
+  await page.getByLabel("Signing handler").selectOption("HND-01");
+  await page.getByRole("button", { name: "Sign off payment" }).click();
+  await expect(
+    page.getByText("Simulated payment recorded · Dana Whitfield"),
+  ).toBeVisible();
+  expect((await savedClaim(page, "CLM-1025")).payment?.amount).toBe(1200);
+});

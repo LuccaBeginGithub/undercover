@@ -10,11 +10,59 @@ import {
 } from "./claims";
 import { Badge, Notice } from "./Shared";
 
-const loadQueue = () => api<QueueRow[]>("claims");
-export function Queue() {
-  const { data, error, refresh } = useResource(loadQueue, 2000);
-  const [filter, setFilter] = useState<Status | null>(null);
-  const rows = data?.filter((row) => !filter || row.status === filter) ?? [];
+interface QueueReview {
+  status: "running" | "finished" | "interrupted";
+  total: number;
+  attempted: number;
+  needs_retry: number;
+}
+
+const progressLabel = {
+  running: "Queue review in progress",
+  finished: "Queue review finished",
+  interrupted: "Queue review interrupted",
+};
+
+async function loadQueue() {
+  const [claims, review] = await Promise.all([
+    api<QueueRow[]>("claims"),
+    api<QueueReview | null>("queue-review"),
+  ]);
+  return { claims, review };
+}
+
+function QueueHeader({
+  data,
+  refresh,
+}: {
+  readonly data: Awaited<ReturnType<typeof loadQueue>> | undefined;
+  readonly refresh: () => void;
+}) {
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState("");
+  const claims = data?.claims ?? [];
+  const review = data?.review;
+  const running = review?.status === "running";
+  const canStart =
+    !starting &&
+    !running &&
+    !claims.some((row) => row.status === "in_progress") &&
+    claims.some((row) => row.status === "waiting");
+  async function processQueue() {
+    setStarting(true);
+    setStartError("");
+    try {
+      await api<QueueReview>("queue-review", { method: "POST" });
+    } catch (e) {
+      setStartError(
+        e instanceof Error ? e.message : "Unable to start the queue.",
+      );
+    } finally {
+      refresh();
+      setStarting(false);
+    }
+  }
+
   return (
     <>
       <header className="page-title">
@@ -22,8 +70,42 @@ export function Queue() {
           <p className="eyebrow">Claims operations</p>
           <h1>Claims queue</h1>
         </div>
-        {data && <span className="counter">{data.length} claims</span>}
+        {data && (
+          <div className="queue-actions">
+            <span className="counter">{claims.length} claims</span>
+            <button
+              type="button"
+              className="primary"
+              disabled={!canStart}
+              onClick={() => {
+                void processQueue();
+              }}
+            >
+              {starting || running ? "Processing queue…" : "Process queue"}
+            </button>
+          </div>
+        )}
       </header>
+      {startError && <Notice message={startError} />}
+      {review && (
+        <p className="queue-progress" role="status">
+          {progressLabel[review.status]} · {review.attempted} of {review.total}{" "}
+          attempted
+          {review.needs_retry > 0 && <> · {review.needs_retry} to retry</>}
+        </p>
+      )}
+    </>
+  );
+}
+
+export function Queue() {
+  const { data, error, refresh } = useResource(loadQueue, 2000);
+  const [filter, setFilter] = useState<Status | null>(null);
+  const claims = data?.claims ?? [];
+  const rows = claims.filter((row) => !filter || row.status === filter);
+  return (
+    <>
+      <QueueHeader data={data} refresh={refresh} />
       {error && <Notice message={error} retry={refresh} />}
       {!data && !error && <p role="status">Loading queue…</p>}
       {data && (
@@ -44,7 +126,7 @@ export function Queue() {
                   {statuses[status]}
                 </span>
                 <strong>
-                  {data.filter((c) => c.status === status).length}
+                  {claims.filter((c) => c.status === status).length}
                 </strong>
               </button>
             ))}
