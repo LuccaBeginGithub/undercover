@@ -26,6 +26,7 @@ class QueueModel(GenericFakeChatModel):
             "list_waiting",
             "write_todos",
             "work_claim",
+            "check_remaining",
         }
         return self
 
@@ -39,14 +40,18 @@ def call(name, args, call_id=None):
 def queue_model(monkeypatch, client, claim_ids):
     messages = [
         call("list_waiting", {}),
-        call("write_todos", {"claim_ids": claim_ids}),
+        call("write_todos", {"claim_ids": list(dict.fromkeys(claim_ids))}),
         *[
-            call("work_claim", {"claim_id": claim_id}, claim_id)
-            for claim_id in claim_ids
+            call("work_claim", {"claim_id": claim_id}, f"work-{n}")
+            for n, claim_id in enumerate(claim_ids)
         ],
+        call("check_remaining", {}),
         AIMessage(content="Queue review finished."),
     ]
+    setup_model(monkeypatch, client, messages)
 
+
+def setup_model(monkeypatch, client, messages):
     def proxy(request):
         response = client.request(
             request.method,
@@ -90,7 +95,7 @@ def test_review_waiting_queue(tmp_path, monkeypatch):
         if claim_id == FIRST:
             started.set()
             assert release.wait(5)
-        if claim_id == RETRY:
+        if claim_id == RETRY and visited.count(RETRY) == 1:
             raise RuntimeError("provider unavailable for this review")
         save_decision(claim_id, 0)
 
@@ -106,7 +111,7 @@ def test_review_waiting_queue(tmp_path, monkeypatch):
             for c in client.get("/api/claims").json()
             if c["status"] == "waiting"
         ]
-        queue_model(monkeypatch, client, waiting)
+        queue_model(monkeypatch, client, [*waiting, RETRY])
         try:
             response = client.post(QUEUE)
             assert response.status_code == 202
@@ -128,13 +133,13 @@ def test_review_waiting_queue(tmp_path, monkeypatch):
         finally:
             release.set()
 
-    assert visited == waiting
+    assert visited == [*waiting, RETRY]
     result = client.get(QUEUE).json()
     assert result["status"] == "finished"
-    assert (result["total"], result["attempted"], result["needs_retry"]) == (23, 23, 1)
+    assert (result["total"], result["attempted"], result["needs_retry"]) == (23, 23, 0)
     assert result["run_id"] == started_run["run_id"]
-    assert result["items"][1]["state"] == "todo"
-    assert client.get(f"/api/claims/{RETRY}").json()["status"] == "waiting"
+    assert result["items"][1]["state"] == "done"
+    assert client.get(f"/api/claims/{RETRY}").json()["status"] == "decided"
     held = client.get("/api/claims/CLM-1002").json()
     assert held["status"] == "waiting_for_sign_off"
     assert held["payment"] is None
@@ -188,6 +193,8 @@ def test_capped_queue_plan(tmp_path, monkeypatch):
             assert running["run_id"] == result.json()["run_id"]
             assert running["total"] == 5
             assert [item["claim_id"] for item in running["items"]] == chosen
+            path = f"{QUEUE}/runs/{running['run_id']}/work"
+            assert client.post(path, json={"claim_id": chosen[1]}).status_code == 409
             assert [item["state"] for item in running["items"]] == [
                 "in_progress",
                 "todo",
@@ -240,3 +247,113 @@ def test_plan_admission_and_reset(tmp_path, monkeypatch):
     with store.database() as db:
         assert queue_state.progress(db) is None
         assert not db.execute("SELECT 1 FROM queue_items").fetchone()
+
+
+def test_queue_recovers_failed_claims(tmp_path, monkeypatch):
+    monkeypatch.setenv("UNDERCOVER_DB", str(tmp_path / "recovery.db"))
+    flaky, broken, later = "CLM-1001", "CLM-1002", "CLM-1003"
+    attempts = []
+    failed_once = Event()
+    retry = Event()
+
+    def scripted(claim_id, thread_id, on_step):
+        if claim_id == later:
+            failed_once.set()
+            assert retry.wait(5)
+        count = sum(previous == claim_id for previous, _ in attempts)
+        attempts.append((claim_id, thread_id))
+        if (claim_id == flaky and not count) or claim_id == broken:
+            raise httpx.ReadTimeout("provider timeout")
+        save_decision(claim_id, "1000.01" if claim_id == later else 0)
+
+    monkeypatch.setattr(reviews.agent, "run", scripted)
+    with TestClient(app) as client:
+        queue_model(monkeypatch, client, [flaky, broken, later, flaky, broken])
+        try:
+            assert (
+                client.post(QUEUE + "/capped", json={"max_claims": 3}).status_code
+                == 202
+            )
+            assert failed_once.wait(5)
+            progress = client.get(QUEUE).json()
+            assert [item["state"] for item in progress["items"]][:2] == ["todo", "todo"]
+            assert client.get(f"/api/claims/{flaky}").json()["status"] == "waiting"
+        finally:
+            retry.set()
+    progress = client.get(QUEUE).json()
+    assert progress["status"] == "finished"
+    assert [item["attempts"] for item in progress["items"]] == [2, 2, 1]
+    assert [item["state"] for item in progress["items"]] == [
+        "done",
+        "needs_handler",
+        "done",
+    ]
+    assert sorted(claim for claim, _ in attempts) == [
+        flaky,
+        flaky,
+        broken,
+        broken,
+        later,
+    ]
+    assert len({thread_id for _, thread_id in attempts}) == 5
+    assert "1 awaiting sign-off, 1 left for a handler" in progress["summary"]
+    left = client.get(f"/api/claims/{broken}").json()
+    assert (left["status"], left["decision"], left["payment"]) == (
+        "needs_handler",
+        None,
+        None,
+    )
+    with TestClient(app) as client, store.database(write=True) as db:
+        next_id, _ = queue_state.start(db, None)
+        assert broken not in [
+            x["claim_id"] for x in queue_state.eligible(db, next_id)["waiting"]
+        ]
+
+
+@pytest.mark.parametrize("continues", [True, False])
+def test_queue_checks_missed_work(tmp_path, monkeypatch, continues):
+    monkeypatch.setenv("UNDERCOVER_DB", str(tmp_path / "missed.db"))
+    visited = []
+
+    def scripted(claim_id, thread_id, on_step):
+        visited.append(claim_id)
+        save_decision(claim_id, 0)
+
+    monkeypatch.setattr(reviews.agent, "run", scripted)
+    messages = [
+        call("list_waiting", {}),
+        call("write_todos", {"claim_ids": [FIRST, RETRY]}),
+        call("work_claim", {"claim_id": FIRST}),
+        AIMessage(content="One claim complete."),
+    ]
+    if continues:
+        messages += [
+            call("work_claim", {"claim_id": RETRY}, "work-next"),
+            call("check_remaining", {}),
+        ]
+    messages += [AIMessage(content="Done.")]
+    with TestClient(app) as client:
+        setup_model(monkeypatch, client, messages)
+        assert client.post(QUEUE + "/capped", json={"max_claims": 2}).status_code == 202
+    progress = client.get(QUEUE).json()
+    assert progress["status"] == ("finished" if continues else "interrupted")
+    assert visited == ([FIRST, RETRY] if continues else [FIRST])
+    if not continues:
+        assert progress["items"][1]["state"] == "todo"
+        assert "1 still to review" in progress["summary"]
+
+
+def test_harness_run_retains_todo_after_restart(tmp_path, monkeypatch):
+    monkeypatch.setenv("UNDERCOVER_DB", str(tmp_path / "restart.db"))
+    store.initialize()
+    with store.database(write=True) as db:
+        run_id, _ = queue_state.start(db, 2)
+        queue_state.set_plan(db, run_id, [FIRST, RETRY])
+        queue_state.admit(db, run_id, FIRST)
+        reviews.begin(db, FIRST)
+    with TestClient(app) as client:
+        progress = client.get(QUEUE).json()
+        assert progress["run_id"] == run_id
+        assert progress["status"] == "interrupted"
+        assert [item["state"] for item in progress["items"]] == ["todo", "todo"]
+        assert client.get(f"/api/claims/{FIRST}").json()["status"] == "waiting"

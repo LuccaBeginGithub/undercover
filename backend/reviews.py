@@ -16,6 +16,7 @@ router = APIRouter(prefix="/api/claims/{claim_id}")
 queue_router = APIRouter(prefix="/api/queue-review")
 run_router = APIRouter(prefix="/runs/{run_id}")
 logger = logging.getLogger(__name__)
+FAILURE_LIMIT = 2
 
 
 class CappedReview(BaseModel):
@@ -30,12 +31,27 @@ class QueueWork(BaseModel):
     claim_id: str
 
 
-def finish(db: sqlite3.Connection, claim_id: str, message: str) -> bool:
+def undecided(db: sqlite3.Connection, claim_id: str) -> None:
+    count = db.execute(
+        """INSERT INTO review_failures VALUES (?, 1)
+        ON CONFLICT(claim_id) DO UPDATE SET failures=failures+1 RETURNING failures""",
+        (claim_id,),
+    ).fetchone()[0]
+    if count < FAILURE_LIMIT:
+        settlement.set_status(db, claim_id, "waiting")
+        store.event(db, claim_id, "No decision saved. Ready to retry.")
+    else:
+        settlement.set_status(db, claim_id, "needs_handler")
+        store.event(
+            db, claim_id, "Two reviews ended without a decision. Left for a handler."
+        )
+
+
+def finish(db: sqlite3.Connection, claim_id: str, message: str) -> None:
     store.event(db, claim_id, message)
     record = store.detail(db, claim_id)
     if record["decision"] is None:
-        settlement.set_status(db, claim_id, "waiting")
-        store.event(db, claim_id, "No decision saved. Ready to retry.")
+        undecided(db, claim_id)
     elif record["status"] == "in_progress":
         cents = db.execute(
             "SELECT cents FROM decisions WHERE claim_id=?", (claim_id,)
@@ -43,13 +59,15 @@ def finish(db: sqlite3.Connection, claim_id: str, message: str) -> bool:
         settlement.pay(db, claim_id, cents, None)
     db.execute("DELETE FROM reviews WHERE claim_id=?", (claim_id,))
     queue_state.close_item(db, claim_id, str(store.claim_row(db, claim_id)["status"]))
-    return record["decision"] is not None
 
 
 def recover_interrupted():
     with store.database(write=True) as db:
         for row in db.execute("SELECT claim_id FROM reviews").fetchall():
             finish(db, row[0], "Review interrupted by backend restart.")
+        progress = queue_progress(db)
+        if progress and progress["status"] == "running" and progress["run_id"]:
+            queue_state.finish_run(db, progress["run_id"], interrupted=True)
         db.execute(
             "UPDATE queue_review SET status='interrupted' WHERE status='running'"
         )
@@ -88,15 +106,15 @@ def queue_running(db: sqlite3.Connection) -> bool:
 
 
 def review_queue(run_id: str, target: int):
-    status = "interrupted"
+    interrupted = True
     try:
         queue_agent.run(run_id, target)
-        status = "finished"
+        interrupted = False
     except Exception as exc:
         logger.warning("Queue review %s stopped (%s)", run_id, type(exc).__name__)
     finally:
         with store.database(write=True) as db:
-            queue_state.complete(db, run_id, status, f"Queue review {status}.")
+            queue_state.finish_run(db, run_id, interrupted=interrupted)
 
 
 @run_router.get("/waiting", operation_id="read_run_candidates")
@@ -114,6 +132,13 @@ def write_plan(run_id: str, plan: QueuePlan) -> dict:
     return {"planned": len(plan.claim_ids)}
 
 
+@run_router.get("/remaining", operation_id="check_queue_remaining")
+def read_remaining(run_id: str) -> dict:
+    """Check for unfinished claims and unfilled slots in the queue run."""
+    with store.database() as db:
+        return queue_state.remaining(db, run_id)
+
+
 @run_router.post("/work", operation_id="delegate_queue_claim")
 def delegate_claim(run_id: str, work: QueueWork) -> dict:
     """Run a fresh claim agent for one item on the active to-do list."""
@@ -128,6 +153,8 @@ def delegate_claim(run_id: str, work: QueueWork) -> dict:
     result = "No decision saved. The claim is waiting for a retry."
     if outcome is not None:
         result = f"{outcome['outcome']}, ${outcome['payout']:,.2f}."
+    elif saved["status"] == "needs_handler":
+        result = "Two reviews ended without a decision. Left for a handler."
     return {"claim_id": claim_id, "status": saved["status"], "result": result}
 
 

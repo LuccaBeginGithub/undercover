@@ -32,9 +32,13 @@ class PilotModel(BaseChatModel):
         chosen = [row["claim_id"] for row in listing["waiting"][: listing["target"]]]
         if replies[-1].name == "list_waiting":
             return "write_todos", {"claim_ids": chosen}
+        if replies[-1].name == "check_remaining":
+            return None, {}
         finished = {json.loads(m.content).get("claim_id") for m in replies[2:]}
         remaining = [claim_id for claim_id in chosen if claim_id not in finished]
-        return ("work_claim", {"claim_id": remaining[0]}) if remaining else (None, {})
+        if remaining:
+            return "work_claim", {"claim_id": remaining[0]}
+        return "check_remaining", {}
 
     def _generate(self, messages, **kwargs):
         if any(

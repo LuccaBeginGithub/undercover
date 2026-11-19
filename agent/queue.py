@@ -1,10 +1,13 @@
 """Plan and delegate a queue run."""
 
+import json
 from http import HTTPStatus
 
 import httpx
 from langchain.agents import create_agent
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import HumanMessage
+from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from agent import main
@@ -34,7 +37,18 @@ def queue_tools(client: httpx.Client, path: str):
         )
         return result(response)
 
-    return [list_waiting, write_todos, work_claim]
+    @tool
+    def check_remaining() -> dict:
+        """Check for unfinished claims and unused slots before finishing."""
+        return remaining(client, path)
+
+    return [list_waiting, write_todos, work_claim, check_remaining]
+
+
+def remaining(client: httpx.Client, path: str) -> dict:
+    response = client.get(path + "/remaining")
+    response.raise_for_status()
+    return response.json()
 
 
 def result(response: httpx.Response) -> dict:
@@ -55,14 +69,22 @@ def run(run_id: str, target: int, llm: BaseChatModel | None = None) -> None:
             tools=queue_tools(client, path),
             system_prompt=instructions.json(),
         )
-        agent.invoke(
-            {
-                "messages": [
-                    {"role": "user", "content": "Plan and work the claims queue."}
-                ]
-            },
-            config={
-                "configurable": {"thread_id": run_id},
-                "recursion_limit": 24 + 8 * target,
-            },
+        config = RunnableConfig(
+            configurable={"thread_id": run_id}, recursion_limit=24 + 8 * target
         )
+        first = agent.invoke(
+            {"messages": [HumanMessage(content="Plan and work the claims queue.")]},
+            config=config,
+        )
+        check = remaining(client, path)
+        if not check["complete"]:
+            direction = "Continue this run using the remaining work: "
+            agent.invoke(
+                {
+                    "messages": [
+                        *first["messages"],
+                        HumanMessage(content=direction + json.dumps(check)),
+                    ]
+                },
+                config=config,
+            )

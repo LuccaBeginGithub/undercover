@@ -127,6 +127,56 @@ def close_item(db: sqlite3.Connection, claim_id: str, status: str) -> None:
     )
 
 
+def remaining(db: sqlite3.Connection, run_id: str) -> dict:
+    target = active(db, run_id)
+    items = db.execute(
+        """SELECT claim_id, attempts, state FROM queue_items WHERE run_id=?
+        ORDER BY position IS NULL, position, claim_id""",
+        (run_id,),
+    ).fetchall()
+    started = [item for item in items if item["attempts"]]
+    slots = target - len(started)
+    unfinished = [
+        item["claim_id"] for item in started if item["state"] in ("todo", "in_progress")
+    ]
+    return {
+        "complete": not slots and not unfinished,
+        "remaining_slots": slots,
+        "unfinished": unfinished,
+        "available": [item["claim_id"] for item in items if not item["attempts"]]
+        if slots
+        else [],
+    }
+
+
+def finish_run(db: sqlite3.Connection, run_id: str, *, interrupted: bool) -> None:
+    check = remaining(db, run_id)
+    finished = not interrupted and check["complete"]
+    status = "finished" if finished else "interrupted"
+    counts = db.execute(
+        """SELECT count(d.claim_id) AS decided, count(*) FILTER (
+            WHERE c.status='waiting_for_sign_off') AS sign_off, count(*) FILTER (
+            WHERE i.state='needs_handler') AS handler,
+            count(*) FILTER (WHERE d.outcome='approve') AS approved,
+            count(*) FILTER (WHERE d.outcome='decline') AS declined,
+            count(*) FILTER (WHERE d.outcome='refer') AS referred
+        FROM queue_items i JOIN claims c ON c.id=i.claim_id
+        LEFT JOIN decisions d ON d.claim_id=i.claim_id
+        WHERE i.run_id=? AND i.attempts>0""",
+        (run_id,),
+    ).fetchone()
+    summary = (
+        f"Queue review {status}. {counts['decided']} decided "
+        f"({counts['approved']} approved, {counts['declined']} declined, "
+        f"{counts['referred']} referred), {counts['sign_off']} awaiting sign-off, "
+        f"{counts['handler']} left for a handler."
+    )
+    if not finished:
+        pending = check["remaining_slots"] + len(check["unfinished"])
+        summary += f" {pending} still to review within this run's target."
+    complete(db, run_id, status, summary)
+
+
 def complete(db: sqlite3.Connection, run_id: str, status: str, summary: str) -> None:
     db.execute("UPDATE queue_runs SET summary=? WHERE run_id=?", (summary, run_id))
     db.execute(

@@ -51,7 +51,7 @@ def test_live_run(tmp_path, monkeypatch):
     ]
 
 
-@pytest.mark.parametrize("payout", [None, 900, 1100])
+@pytest.mark.parametrize("payout", [None, 900, 1000, 1100])
 def test_failed_run(tmp_path, monkeypatch, payout):
     monkeypatch.setenv("UNDERCOVER_DB", str(tmp_path / "reviews.db"))
 
@@ -66,6 +66,10 @@ def test_failed_run(tmp_path, monkeypatch, payout):
                     section="Section 5",
                 ),
             )
+            if payout == 1000:
+                settlement.pay_claim(
+                    claim_id, settlement.Payment(amount=Decimal(payout))
+                )
         raise RuntimeError("provider unavailable")
 
     monkeypatch.setattr(reviews.agent, "run", fail)
@@ -77,8 +81,11 @@ def test_failed_run(tmp_path, monkeypatch, payout):
         assert claim["status"] == "waiting"
         with TestClient(app) as client:
             assert client.post(BASE + "/run").status_code == 202
-    elif payout == 900:
+        assert client.get(BASE).json()["status"] == "needs_handler"
+    elif payout <= 1000:
         assert claim["payment"]["amount"] == payout
+        activity = client.get(BASE + "/activity").json()
+        assert sum(s["message"] == "Simulated payment recorded." for s in activity) == 1
     else:
         assert claim["status"] == "waiting_for_sign_off"
         assert claim["payment"] is None

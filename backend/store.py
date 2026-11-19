@@ -83,6 +83,7 @@ def clear_pilot_data(db: sqlite3.Connection) -> None:
         "DELETE FROM decision_references",
         "DELETE FROM decisions",
         "DELETE FROM queue_review",
+        "DELETE FROM review_failures",
         "DELETE FROM claims",
         "DELETE FROM settings",
     ):
@@ -111,6 +112,8 @@ def initialize(directory: Path = DATA, *, reset: bool = False) -> None:
         db.execute("""CREATE TABLE IF NOT EXISTS reviews(
             claim_id TEXT PRIMARY KEY REFERENCES claims,
             thread_id TEXT UNIQUE NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS review_failures(
+            claim_id TEXT PRIMARY KEY REFERENCES claims, failures INTEGER NOT NULL)""")
         db.execute("""CREATE TABLE IF NOT EXISTS queue_review(
             id INTEGER PRIMARY KEY CHECK (id = 1), status TEXT NOT NULL,
             total INTEGER NOT NULL, attempted INTEGER NOT NULL,

@@ -7,6 +7,8 @@ Queue runs now store an ordered to-do list in SQLite. The capped start API
 accepts a positive whole number and counts each claim once.
 The queue agent now chooses the order and starts a fresh claim agent for each
 item through the backend.
+Queue runs retry an undecided claim once, leave a second failure for a handler,
+and check the remaining work before finishing.
 
 The handler dashboard, FastAPI backend and UnderCover Agent are implemented. SQLite seeds the 25 queue claims on first startup and preserves evidence, decisions, activity and simulated payments in `undercover.sqlite3` at the repository root. Run a single backend process for the pilot.
 
