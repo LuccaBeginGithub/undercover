@@ -2,16 +2,22 @@
 
 import logging
 import sqlite3
+from typing import Annotated
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
 
 from agent import main as agent
-from backend import settlement, store
+from backend import queue_state, settlement, store
 
 router = APIRouter(prefix="/api/claims/{claim_id}")
 queue_router = APIRouter(prefix="/api/queue-review")
 logger = logging.getLogger(__name__)
+
+
+class CappedReview(BaseModel):
+    max_claims: Annotated[int, Field(strict=True, gt=0)]
 
 
 def finish(db: sqlite3.Connection, claim_id: str, message: str) -> bool:
@@ -26,6 +32,7 @@ def finish(db: sqlite3.Connection, claim_id: str, message: str) -> bool:
         ).fetchone()[0]
         settlement.pay(db, claim_id, cents, None)
     db.execute("DELETE FROM reviews WHERE claim_id=?", (claim_id,))
+    queue_state.close_item(db, claim_id, str(store.claim_row(db, claim_id)["status"]))
     return record["decision"] is not None
 
 
@@ -38,7 +45,7 @@ def recover_interrupted():
         )
 
 
-def review(claim_id: str, thread_id: str, *, from_queue: bool = False):
+def review(claim_id: str, thread_id: str):
     def report(message: str):
         with store.database(write=True) as db:
             store.event(db, claim_id, message)
@@ -50,13 +57,7 @@ def review(claim_id: str, thread_id: str, *, from_queue: bool = False):
         logger.warning("Review %s stopped (%s)", thread_id, type(exc).__name__)
         message = "Review failed. Check the model configuration and backend connection."
     with store.database(write=True) as db:
-        decided = finish(db, claim_id, message)
-        if from_queue:
-            db.execute(
-                "UPDATE queue_review SET attempted=attempted+1, "
-                "needs_retry=needs_retry+? WHERE id=1",
-                (int(not decided),),
-            )
+        finish(db, claim_id, message)
 
 
 def begin(db: sqlite3.Connection, claim_id: str) -> str:
@@ -68,10 +69,7 @@ def begin(db: sqlite3.Connection, claim_id: str) -> str:
 
 
 def queue_progress(db: sqlite3.Connection) -> dict | None:
-    row = db.execute(
-        "SELECT status, total, attempted, needs_retry FROM queue_review WHERE id=1"
-    ).fetchone()
-    return dict(row) if row else None
+    return queue_state.progress(db)
 
 
 def queue_running(db: sqlite3.Connection) -> bool:
@@ -79,17 +77,24 @@ def queue_running(db: sqlite3.Connection) -> bool:
     return progress is not None and progress["status"] == "running"
 
 
-def review_queue(claim_ids: list[str]):
+def review_queue(run_id: str):
     status = "interrupted"
     try:
+        with store.database(write=True) as db:
+            candidates = queue_state.eligible(db, run_id)
+            claim_ids = [
+                row["claim_id"] for row in candidates["waiting"][: candidates["target"]]
+            ]
+            queue_state.set_plan(db, run_id, claim_ids)
         for claim_id in claim_ids:
             with store.database(write=True) as db:
+                queue_state.admit(db, run_id, claim_id)
                 thread_id = begin(db, claim_id)
-            review(claim_id, thread_id, from_queue=True)
+            review(claim_id, thread_id)
         status = "finished"
     finally:
         with store.database(write=True) as db:
-            db.execute("UPDATE queue_review SET status=? WHERE id=1", (status,))
+            queue_state.complete(db, run_id, status, "Queue review finished.")
 
 
 @queue_router.get("", operation_id="read_queue_review")
@@ -101,30 +106,30 @@ def read_queue_review() -> dict | None:
 
 @queue_router.post("", operation_id="start_queue_review", status_code=202)
 def start_queue_review(request: Request) -> dict:
-    """Start a background review of all waiting claims in queue order."""
+    """Start a background review of all waiting claims."""
+    return start_queue(request, None)
+
+
+@queue_router.post("/capped", operation_id="start_capped_queue_review", status_code=202)
+def start_capped_review(trial: CappedReview, request: Request) -> dict:
+    """Start a background review of up to the requested number of claims."""
+    return start_queue(request, trial.max_claims)
+
+
+def start_queue(request: Request, cap: int | None) -> dict:
     with store.database(write=True) as db:
         if store.has_active_reviews(db):
             raise HTTPException(409, "A review is already running.")
-        claim_ids = [
-            row["id"]
-            for row in db.execute(
-                "SELECT id FROM claims WHERE status='waiting' ORDER BY id"
-            )
-        ]
-        if not claim_ids:
-            raise HTTPException(409, "There are no waiting claims.")
-        db.execute(
-            """INSERT INTO queue_review VALUES (1, 'running', ?, 0, 0)
-            ON CONFLICT(id) DO UPDATE SET status='running', total=excluded.total,
-            attempted=0, needs_retry=0""",
-            (len(claim_ids),),
-        )
-    request.app.state.workers.submit(review_queue, claim_ids)
+        run_id, target = queue_state.start(db, cap)
+    request.app.state.workers.submit(review_queue, run_id)
     return {
+        "run_id": run_id,
         "status": "running",
-        "total": len(claim_ids),
+        "total": target,
         "attempted": 0,
         "needs_retry": 0,
+        "items": [],
+        "summary": None,
     }
 
 

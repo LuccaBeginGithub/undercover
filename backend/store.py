@@ -10,6 +10,8 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from backend import queue_state
+
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 
@@ -113,6 +115,7 @@ def initialize(directory: Path = DATA, *, reset: bool = False) -> None:
             id INTEGER PRIMARY KEY CHECK (id = 1), status TEXT NOT NULL,
             total INTEGER NOT NULL, attempted INTEGER NOT NULL,
             needs_retry INTEGER NOT NULL)""")
+        queue_state.initialize(db)
         db.execute("""CREATE TABLE IF NOT EXISTS activity(
             id INTEGER PRIMARY KEY, claim_id TEXT REFERENCES claims,
             message TEXT NOT NULL, recorded_at TEXT DEFAULT CURRENT_TIMESTAMP)""")

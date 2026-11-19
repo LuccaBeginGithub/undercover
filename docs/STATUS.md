@@ -3,6 +3,8 @@
 Harness development is in progress. Claim reviews now read numbered wording and
 manual sections, log each read, and save references and calculations on new
 decisions. The default OpenRouter model uses low reasoning effort.
+Queue runs now store an ordered to-do list in SQLite. The capped start API
+accepts a positive whole number and counts each claim once.
 
 The handler dashboard, FastAPI backend and UnderCover Agent are implemented. SQLite seeds the 25 queue claims on first startup and preserves evidence, decisions, activity and simulated payments in `undercover.sqlite3` at the repository root. Run a single backend process for the pilot.
 
