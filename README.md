@@ -65,7 +65,7 @@ Commit your own changes before you switch branches. Your `.env` file isn't in gi
 
 **Day 5: Harness Engineering**
 - To start from my build: `git checkout week1day5-start`
-- Lab 1: [labs/week1day5_lab1.ipynb](labs/week1day5_lab1.ipynb), the Claude Agent SDK
+- Lab 1: [labs/week1day5_lab1.ipynb](labs/week1day5_lab1.ipynb), the Codex Python SDK
 - Lab 2: [labs/week1day5_lab2.ipynb](labs/week1day5_lab2.ipynb), Deep Agents, or [labs/week1day5_lab2free.ipynb](labs/week1day5_lab2free.ipynb) on free models
 - Product brief: [labs/week1day5_product_HARNESS.md](labs/week1day5_product_HARNESS.md), copied to `docs/HARNESS.md`
 - My build: `git checkout week1day5-end`
