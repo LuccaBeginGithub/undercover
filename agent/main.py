@@ -16,7 +16,7 @@ load_dotenv(override=True)
 
 BACKEND_URL = "http://localhost:8000"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-DEFAULT_MODEL = "openai/gpt-6-luna"
+DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1017"
 
 
 def backend() -> httpx.Client:
@@ -80,13 +80,11 @@ def claim_tools(client: httpx.Client, claim_id: str, on_step: Callable[[str], No
 
 
 def model() -> ChatOpenAI:
-    """Return the model named in MODEL_NAME, or GPT-6 Luna by default."""
-    name = os.getenv("MODEL_NAME")
+    """Return the configured OpenRouter model or the pilot default."""
     return ChatOpenAI(
-        model=name or DEFAULT_MODEL,
+        model=os.getenv("MODEL_NAME") or DEFAULT_MODEL,
         base_url=OPENROUTER_BASE_URL,
         api_key=SecretStr(os.environ["OPENROUTER_API_KEY"]),
-        reasoning_effort=None if name else "low",
     )
 
 

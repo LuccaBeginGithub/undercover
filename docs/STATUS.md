@@ -16,13 +16,13 @@ Open [the claims queue](http://localhost:5173). The backend serves [API document
 
 ### Configure the agent model
 
-Set `OPENROUTER_API_KEY` and `MODEL_NAME` in the repository-root `.env`. To use DeepSeek V4.1 Flash 1017 for the pilot, add this model setting.
+Set `OPENROUTER_API_KEY` in the repository-root `.env`. The pilot uses `deepseek/deepseek-v4.1-flash-1017` by default for both queue processing and single-claim reviews. To choose a different OpenRouter model with tool support, set `MODEL_NAME` in the same file. For example, the following setting selects OpenRouter's free model router.
 
 ```dotenv
-MODEL_NAME=deepseek/deepseek-v4.1-flash-1017
+MODEL_NAME=openrouter/free
 ```
 
-Restart the backend after editing `.env`. The agent uses the configured model for both queue processing and single-claim reviews. When `MODEL_NAME` is unset or empty, the agent uses `openai/gpt-6-luna` with low reasoning effort. The fallback is defined in [agent/main.py](../agent/main.py).
+An unset or empty `MODEL_NAME` uses the default. Restart the backend after editing `.env`. The default is defined in [agent/main.py](../agent/main.py).
 
 ## Process the queue
 
