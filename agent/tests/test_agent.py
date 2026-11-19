@@ -17,7 +17,8 @@ class StubModel(GenericFakeChatModel):
     def bind_tools(self, tools, **kwargs):
         assert {t.name for t in tools} == {
             "read_claim",
-            "read_wording",
+            "list_reference_sections",
+            "read_sections",
             "record_decision",
             "pay_claim",
         }
@@ -80,7 +81,9 @@ def test_run(tmp_path, monkeypatch, case):
     monkeypatch.setattr(main, "backend", lambda: client)
     replies = [
         call("read_claim", {}),
-        call("read_wording", {}),
+        call("list_reference_sections", {}),
+        call("read_sections", {"document": "wording", "numbers": [10]}),
+        call("read_sections", {"document": "manual", "numbers": [6]}),
         call(
             "record_decision",
             {
@@ -88,6 +91,7 @@ def test_run(tmp_path, monkeypatch, case):
                 "payout": amount,
                 "reason": reason,
                 "section": "Sections 5 and 10",
+                "basis": {"manual_sections": [6], "calculation": reason},
             },
         ),
     ]
@@ -113,7 +117,8 @@ def test_run(tmp_path, monkeypatch, case):
     assert steps == [
         "Requested model StubModel",
         "Read policy POL-2001 (UnderCover Premium), documents and history.",
-        "Read the policy wording version 2026.1.",
+        "Read policy wording 2026.1, section 10: How we work out your payment.",
+        "Read claims manual 2026.2, section 6: Working out the payout.",
         "Provider reported model test-provider/routed-model",
     ]
     run = next(r for r in trace.traced_runs if r.name == "LangGraph")
@@ -133,11 +138,16 @@ def test_run(tmp_path, monkeypatch, case):
     summary = next(row for row in queue if row["claim_id"] == claim_id)
     assert summary["decision_outcome"] == outcome
     assert summary["payout"] == amount
+    assert saved["decision"].pop("decided_at")
     assert saved["decision"] == {
         "outcome": outcome,
         "payout": amount,
         "reason": reason,
         "section": "Sections 5 and 10",
+        "manual_version": "2026.2",
+        "manual_sections": [6],
+        "calculation": reason,
+        "decided_by": "UnderCover Agent",
     }
     if amount == 210:
         assert saved["payment"]["amount"] == 210
@@ -150,10 +160,85 @@ def test_model_name(monkeypatch):
     monkeypatch.delenv("MODEL_NAME", raising=False)
     default = main.model()
     assert default.model_name == "deepseek/deepseek-v4.1-flash-1017"
-    assert default.reasoning_effort is None
+    assert default.reasoning_effort == "low"
     assert default.openai_api_base == main.OPENROUTER_BASE_URL
     monkeypatch.setenv("MODEL_NAME", "")
     assert main.model().model_name == default.model_name
     monkeypatch.setenv("MODEL_NAME", "openrouter/free")
     assert main.model().model_name == "openrouter/free"
     assert main.model().reasoning_effort is None
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (
+            9,
+            3,
+            "refer",
+            0,
+            "Third claim within 12 months.",
+            "Refer to Special Investigations. The documented expenses would pay $140.",
+        ),
+        (
+            7,
+            5,
+            "approve",
+            150,
+            "A gull took my hat. The tour operator saw it.",
+            "The operator confirmed accidental loss. The $200 loss less $50 pays $150.",
+        ),
+        (
+            10,
+            3,
+            "approve",
+            140,
+            "Two travelers had a 30-hour covered delay.",
+            "The delay qualifies. Two travelers each receive two $35 allowances.",
+        ),
+    ],
+)
+def test_use_manual(tmp_path, monkeypatch, case):
+    manual, wording, outcome, payout, story, reason = case
+    monkeypatch.setenv("UNDERCOVER_DB", str(tmp_path / "manual.db"))
+    with TestClient(app) as client:
+        monkeypatch.setattr(main, "backend", lambda: client)
+        claim_id = "CLM-1001"
+        with store.database(write=True) as db:
+            db.execute(
+                "UPDATE claims SET status='in_progress', evidence=json_set(evidence, "
+                "'$.story', ?) WHERE id=?",
+                (story, claim_id),
+            )
+        replies = [
+            call("read_claim", {}),
+            call("read_sections", {"document": "wording", "numbers": [wording]}),
+            call("read_sections", {"document": "manual", "numbers": [manual]}),
+            call(
+                "record_decision",
+                {
+                    "outcome": outcome,
+                    "payout": payout,
+                    "reason": reason,
+                    "section": f"Section {wording}",
+                    "basis": {"manual_sections": [manual], "calculation": reason},
+                },
+            ),
+            AIMessage(content="Review complete."),
+        ]
+
+        def log(message):
+            with store.database(write=True) as db:
+                store.event(db, claim_id, message)
+
+        main.run(
+            claim_id, "manual-thread", StubModel(messages=iter(replies)), on_step=log
+        )
+        decision = client.get(f"/api/claims/{claim_id}").json()["decision"]
+        assert (decision["outcome"], decision["payout"]) == (outcome, payout)
+        assert decision["manual_sections"] == [manual]
+        activity = client.get(f"/api/claims/{claim_id}/activity").json()
+        assert any(
+            f"Read claims manual 2026.2, section {manual}:" in s["message"]
+            for s in activity
+        )

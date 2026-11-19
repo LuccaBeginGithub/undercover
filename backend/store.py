@@ -78,6 +78,7 @@ def clear_pilot_data(db: sqlite3.Connection) -> None:
     for statement in (
         "DELETE FROM activity",
         "DELETE FROM payments",
+        "DELETE FROM decision_references",
         "DELETE FROM decisions",
         "DELETE FROM queue_review",
         "DELETE FROM claims",
@@ -100,6 +101,11 @@ def initialize(directory: Path = DATA, *, reset: bool = False) -> None:
         db.execute("""CREATE TABLE IF NOT EXISTS payments(
             claim_id TEXT PRIMARY KEY REFERENCES decisions, cents INTEGER NOT NULL,
             handler_id TEXT, paid_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS decision_references(
+            claim_id TEXT PRIMARY KEY REFERENCES decisions,
+            manual_version TEXT NOT NULL,
+            manual_sections TEXT NOT NULL, calculation TEXT NOT NULL,
+            decided_by TEXT NOT NULL, decided_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
         db.execute("""CREATE TABLE IF NOT EXISTS reviews(
             claim_id TEXT PRIMARY KEY REFERENCES claims,
             thread_id TEXT UNIQUE NOT NULL)""")
@@ -131,11 +137,21 @@ def claim_row(db: sqlite3.Connection, claim_id: str) -> sqlite3.Row:
 
 def detail(db: sqlite3.Connection, claim_id: str) -> dict:
     row = claim_row(db, claim_id)
-    decision = db.execute(
+    saved = db.execute(
         """SELECT outcome, cents / 100.0 AS payout, reason, section
         FROM decisions WHERE claim_id=?""",
         (claim_id,),
     ).fetchone()
+    decision = dict(saved) if saved else None
+    if decision is not None:
+        references = db.execute(
+            """SELECT manual_version, manual_sections, calculation, decided_by,
+            decided_at FROM decision_references WHERE claim_id=?""",
+            (claim_id,),
+        ).fetchone()
+        if references is not None:
+            decision.update(dict(references))
+            decision["manual_sections"] = json.loads(decision["manual_sections"])
     payment = db.execute(
         """SELECT cents / 100.0 AS amount, handler_id, paid_at
         FROM payments WHERE claim_id=?""",
@@ -144,7 +160,7 @@ def detail(db: sqlite3.Connection, claim_id: str) -> dict:
     return {
         **json.loads(row["evidence"]),
         "status": row["status"],
-        "decision": dict(decision) if decision else None,
+        "decision": decision,
         "payment": dict(payment) if payment else None,
     }
 

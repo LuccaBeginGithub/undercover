@@ -29,8 +29,13 @@ class PilotModel(BaseChatModel):
         if not isinstance(step, ToolMessage):
             name, args = "read_claim", {}
         elif step.name == "read_claim":
-            name, args = "read_wording", {}
-        elif step.name == "read_wording":
+            name, args = "read_sections", {"document": "wording", "numbers": [3]}
+        elif step.name == "read_sections" and not any(
+            isinstance(m, ToolMessage) and "Meals without receipts" in str(m.content)
+            for m in messages
+        ):
+            name, args = "read_sections", {"document": "manual", "numbers": [10]}
+        elif step.name == "read_sections":
             time.sleep(float(os.getenv("PILOT_TEST_DELAY", "1.5")))
             record = next(
                 m
@@ -74,7 +79,10 @@ class PilotModel(BaseChatModel):
             )
             name, args = (
                 "record_decision",
-                dict(outcome=outcome, payout=payout, reason=reason, section=section),
+                dict(
+                    outcome=outcome, payout=payout, reason=reason, section=section,
+                    basis={"manual_sections": [10], "calculation": reason},
+                ),
             )
         elif (
             step.name == "record_decision"

@@ -1,9 +1,9 @@
 """The UnderCover Agent."""
 
 import os
-import re
 from collections.abc import Callable
-from typing import Literal
+from http import HTTPStatus
+from typing import Literal, TypedDict
 
 import httpx
 from dotenv import load_dotenv
@@ -19,6 +19,11 @@ load_dotenv(override=True)
 BACKEND_URL = "http://localhost:8000"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1017"
+
+
+class DecisionBasis(TypedDict):
+    manual_sections: list[int]
+    calculation: str
 
 
 def backend() -> httpx.Client:
@@ -43,15 +48,32 @@ def claim_tools(client: httpx.Client, claim_id: str, on_step: Callable[[str], No
         return claim
 
     @tool
-    def read_wording() -> str:
-        """Read the full policy wording used for this review."""
-        response = client.get("/api/policy-wording")
+    def list_reference_sections() -> list[dict]:
+        """List the titles and numbers of policy wording and manual sections."""
+        response = client.get("/api/reference-sections")
         response.raise_for_status()
-        wording = response.json()
-        version = re.search(r"^Version ([^,\n]+)", wording, re.MULTILINE)
-        suffix = f" version {version[1].strip()}" if version else ""
-        on_step(f"Read the policy wording{suffix}.")
-        return wording
+        return response.json()
+
+    @tool
+    def read_sections(
+        document: Literal["wording", "manual"], numbers: list[int]
+    ) -> list[dict]:
+        """Read the chosen numbered sections of one document from the index."""
+        results = []
+        label = "policy wording" if document == "wording" else "claims manual"
+        for number in dict.fromkeys(numbers):
+            response = client.get(f"/api/reference-sections/{document}/{number}")
+            if response.status_code == HTTPStatus.NOT_FOUND:
+                results.append({"number": number, "error": response.json()["detail"]})
+                continue
+            response.raise_for_status()
+            section = response.json()
+            on_step(
+                f"Read {label} {section['version']}, section {number}: "
+                f"{section['title']}."
+            )
+            results.append(section)
+        return results
 
     def submit(action: str, body: dict) -> dict:
         response = client.post(f"{path}/{action}", json=body)
@@ -67,15 +89,17 @@ def claim_tools(client: httpx.Client, claim_id: str, on_step: Callable[[str], No
         payout: float,
         reason: str,
         section: str,
+        basis: DecisionBasis,
     ) -> dict:
-        """Save the outcome, USD payout, explanation and cited policy section."""
+        """Save the decision, USD payout, reason, wording citation and calculation."""
         return submit(
-            "decision",
+            "decision/with-references",
             {
                 "outcome": outcome,
                 "payout": payout,
                 "reason": reason,
                 "section": section,
+                **basis,
             },
         )
 
@@ -84,15 +108,25 @@ def claim_tools(client: httpx.Client, claim_id: str, on_step: Callable[[str], No
         """Request a simulated payment for the exact approved amount in USD."""
         return submit("payment", {"amount": amount})
 
-    return [read_claim, read_wording, record_decision, pay_claim]
+    return [
+        read_claim,
+        list_reference_sections,
+        read_sections,
+        record_decision,
+        pay_claim,
+    ]
 
 
 def model() -> ChatOpenAI:
-    """Return the configured OpenRouter model or the pilot default."""
+    """Return the configured OpenRouter model or the default at low effort."""
+    name = os.getenv("MODEL_NAME") or DEFAULT_MODEL
     return ChatOpenAI(
-        model=os.getenv("MODEL_NAME") or DEFAULT_MODEL,
+        model=name,
         base_url=OPENROUTER_BASE_URL,
         api_key=SecretStr(os.environ["OPENROUTER_API_KEY"]),
+        reasoning_effort="low" if name == DEFAULT_MODEL else None,
+        timeout=45,
+        max_retries=0,
     )
 
 
@@ -121,7 +155,7 @@ def run(
         )
         result = agent.invoke(
             {"messages": [{"role": "user", "content": f"Review claim {claim_id}."}]},
-            config={"configurable": {"thread_id": thread_id}},
+            config={"configurable": {"thread_id": thread_id}, "recursion_limit": 24},
         )
     messages = result["messages"]
     seen = {requested}

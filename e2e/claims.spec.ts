@@ -17,7 +17,9 @@ test("pays an approval through the agent and shows progress", async ({
 }) => {
   await openAndReview(page, "CLM-1001");
   await expect(
-    page.getByText("Read the policy wording version 2026.1.", { exact: true }),
+    page.getByText("Read policy wording 2026.1, section 3: Trip Delay.", {
+      exact: true,
+    }),
   ).toBeVisible();
   await expect(
     page.getByText("Simulated payment recorded", { exact: true }),

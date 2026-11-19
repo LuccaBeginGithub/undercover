@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
-from backend import reviews, settlement, store
+from backend import references, reviews, settlement, store
 
 
 @asynccontextmanager
@@ -22,6 +22,7 @@ app = FastAPI(title="UnderCover", lifespan=lifespan)
 app.include_router(settlement.router)
 app.include_router(reviews.router)
 app.include_router(reviews.queue_router)
+app.include_router(references.router)
 
 
 @app.get("/api/health", operation_id="health")
@@ -53,8 +54,14 @@ def read_wording() -> str:
 
 @app.get("/api/instructions", operation_id="read_instructions")
 def read_instructions() -> str:
-    """Read the agent's current instructions."""
+    """Read the claim agent's instructions."""
     return Path(__file__).with_name("instructions.md").read_text(encoding="utf-8")
+
+
+@app.get("/api/instructions/queue", operation_id="read_queue_instructions")
+def read_queue_instructions() -> str:
+    """Read the queue agent's instructions."""
+    return Path(__file__).with_name("queue_instructions.md").read_text(encoding="utf-8")
 
 
 @app.get("/api/handlers", operation_id="list_handlers")

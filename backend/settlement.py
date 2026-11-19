@@ -1,5 +1,6 @@
 """Apply the pilot's decision and simulated payment rules."""
 
+import json
 import sqlite3
 from decimal import Decimal
 from typing import Annotated, Literal, Self
@@ -7,7 +8,7 @@ from typing import Annotated, Literal, Self
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
-from backend import store
+from backend import references, store
 
 router = APIRouter(prefix="/api/claims/{claim_id}")
 Money = Annotated[Decimal, Field(ge=0, decimal_places=2, max_digits=14)]
@@ -31,6 +32,11 @@ class Payment(BaseModel):
     amount: Money
 
 
+class AgentDecision(Decision):
+    manual_sections: list[int]
+    calculation: Text
+
+
 class SignOff(BaseModel):
     handler_id: Text
 
@@ -42,6 +48,19 @@ def set_status(db: sqlite3.Connection, claim_id: str, status: str):
 @router.post("/decision", operation_id="record_decision")
 def record_decision(claim_id: str, decision: Decision) -> dict:
     """Record the outcome, payout and cited policy reason."""
+    return save_decision(claim_id, decision)
+
+
+@router.post("/decision/with-references", operation_id="record_agent_decision")
+def record_agent_decision(claim_id: str, decision: AgentDecision) -> dict:
+    """Record the claim agent's decision, calculation and references."""
+    valid = {s["number"] for s in references.sections("manual")}
+    if not set(decision.manual_sections) <= valid:
+        raise HTTPException(422, "The cited manual section does not exist.")
+    return save_decision(claim_id, decision)
+
+
+def save_decision(claim_id: str, decision: Decision) -> dict:
     with store.database(write=True) as db:
         record = store.detail(db, claim_id)
         if record["status"] != "in_progress" or record["decision"]:
@@ -51,6 +70,19 @@ def record_decision(claim_id: str, decision: Decision) -> dict:
             "INSERT INTO decisions VALUES (?,?,?,?,?)",
             (claim_id, decision.outcome, cents, decision.reason, decision.section),
         )
+        if isinstance(decision, AgentDecision):
+            db.execute(
+                """INSERT INTO decision_references
+                (claim_id, manual_version, manual_sections, calculation, decided_by)
+                VALUES (?, ?, ?, ?, ?)""",
+                (
+                    claim_id,
+                    references.version(references.manual()),
+                    json.dumps(list(dict.fromkeys(decision.manual_sections))),
+                    decision.calculation,
+                    "UnderCover Agent",
+                ),
+            )
         status = "decided"
         if decision.outcome == "approve":
             status = (
