@@ -132,6 +132,7 @@ def test_run(tmp_path, monkeypatch, case):
     queue = client.get("/api/claims").json()
     summary = next(row for row in queue if row["claim_id"] == claim_id)
     assert summary["decision_outcome"] == outcome
+    assert summary["payout"] == amount
     assert saved["decision"] == {
         "outcome": outcome,
         "payout": amount,

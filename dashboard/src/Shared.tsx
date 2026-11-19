@@ -1,9 +1,15 @@
-import { statuses, type Status } from "./claims";
-export function Badge({ status }: { readonly status: Status }) {
+import type { Outcome, Status } from "./claims";
+export function Badge({
+  tone,
+  text,
+}: {
+  readonly tone: Status | Outcome | "no_decision";
+  readonly text: string;
+}) {
   return (
-    <span className={"badge " + status}>
-      <i className="dot" />
-      {statuses[status]}
+    <span className={"badge " + tone}>
+      <i className="dot" aria-hidden="true" />
+      {text}
     </span>
   );
 }

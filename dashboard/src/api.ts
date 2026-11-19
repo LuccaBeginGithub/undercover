@@ -50,6 +50,7 @@ export function useResource<T>(load: () => Promise<T>, interval = 0) {
   return {
     data,
     error,
+    setData,
     refresh: () => {
       setRevision((v) => v + 1);
     },

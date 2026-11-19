@@ -74,9 +74,9 @@ Add a queue-level start operation. Capture the waiting claims when a handler sta
 
 ## Phase 8. Start and follow the queue from the dashboard
 
-Add **Process queue** above the claims table and show progress there. The action applies to all waiting claims even when the table is filtered. Handlers can open claim details or sign off eligible payments while the queue runs.
+Add **Process queue** above the claims table. The action applies to all waiting claims even when the table is filtered. Handlers can open claim details or sign off eligible payments while the queue runs.
 
-- [x] The dashboard sends one start request, shows progress through reload, and disables the action when a review is running or no claims are waiting. The progress summary shows how many claims need retry.
+- [x] The dashboard sends one start request, retains the running button state through reload, and disables the action when a review is running or no claims are waiting.
 - [x] A Playwright test processes the waiting queue with a scripted model. Every waiting claim gets a decision, and an approval above $1,000 remains unpaid until sign-off.
 - [x] `npm run check` passes and the run guide explains how to process the queue.
 
@@ -87,3 +87,11 @@ Record model and policy retrieval details in the existing claim activity. Add a 
 - [x] New review activity records the model requested, any different model reported by the provider, the policy ID and plan read, and the wording version retrieved. Reloading a claim preserves those entries.
 - [x] The queue shows Approved, Declined, Referred, or No decision. An approval awaiting sign-off shows Approved and Waiting for sign-off together.
 - [x] Scripted reviews verify the activity and the Decision column in the browser, and `npm run check` passes.
+
+## Phase 10. Simplify the queue and reset the pilot database
+
+Show the recorded payout next to the decision. Style decisions with the same badges as statuses, and use the queue heading, action and status counts to orient handlers. Add a local command that atomically clears review data and reloads the seed claims.
+
+- [x] The queue shows a Payout column with USD amounts for saved decisions, including approvals awaiting sign-off. A claim awaiting a decision shows a dash. Decision and status use the same badge layout, and the queue header has no subtitle.
+- [x] `uv run -m backend.reset` restores the seed queue with all 25 claims waiting and clears saved decisions, simulated payments, activity and queue history. An active review blocks the reset.
+- [x] `npm run check` passes and the run guide documents the reset command.

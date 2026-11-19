@@ -43,7 +43,9 @@ test("holds payment until a handler signs off", async ({ page }) => {
   expect(held.decision?.payout.toFixed(2)).toBe("1000.01");
   await page.getByRole("link", { name: "← Claims queue" }).click();
   const row = page.getByRole("row").filter({ hasText: "CLM-1002" });
-  await expect(row.getByRole("cell", { name: "Approved" })).toBeVisible();
+  const decisionBadge = row.locator(".badge", { hasText: "Approved" });
+  await expect(decisionBadge).toBeVisible();
+  await expect(row.getByRole("cell", { name: "$1,000.01" })).toBeVisible();
   await expect(
     row.getByRole("cell", { name: "Waiting for sign-off" }),
   ).toBeVisible();
@@ -103,24 +105,20 @@ test("processes the full waiting queue with one action", async ({ page }) => {
   const claims = (await response.json()) as QueueRow[];
   const waiting = claims.filter((claim) => claim.status === "waiting");
   expect(waiting.length).toBeGreaterThan(1);
-  const count = String(waiting.length);
 
   await page.getByRole("button", { name: /^Decided/ }).click();
   await page.getByRole("button", { name: "Process queue" }).click();
-  await expect(page.getByRole("status")).toContainText(
-    "Queue review in progress",
-  );
+  await expect(
+    page.getByRole("button", { name: "Processing queue…" }),
+  ).toBeDisabled();
   await page.reload();
   await expect(
     page.getByRole("button", { name: "Processing queue…" }),
   ).toBeDisabled();
-  await expect(page.getByRole("status")).toHaveText(
-    `Queue review finished · ${count} of ${count} attempted`,
-    { timeout: 25_000 },
-  );
   await expect(
-    page.getByRole("button", { name: "Process queue" }),
-  ).toBeDisabled();
+    page.getByRole("button", { name: "Process queue", exact: true }),
+  ).toBeDisabled({ timeout: 25_000 });
+  await expect(page.getByText(/Queue review finished/)).toHaveCount(0);
   const reviewed = await Promise.all(
     waiting.map((claim) => savedClaim(page, claim.claim_id)),
   );

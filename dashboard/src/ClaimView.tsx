@@ -4,6 +4,7 @@ import {
   date,
   label,
   money,
+  statuses,
   type Claim,
   type Handler,
   type Step,
@@ -101,7 +102,7 @@ export function ClaimView({ id }: { readonly id: string }) {
       <header className="case-head">
         <div className="case-label">
           <span className="identifier">{id}</span>
-          <Badge status={claim.status} />
+          <Badge tone={claim.status} text={statuses[claim.status]} />
         </div>
         <h1>{claim.summary}</h1>
         <p>

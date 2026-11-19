@@ -103,7 +103,7 @@ def read_queue_review() -> dict | None:
 def start_queue_review(request: Request) -> dict:
     """Start a background review of all waiting claims in queue order."""
     with store.database(write=True) as db:
-        if queue_running(db) or db.execute("SELECT 1 FROM reviews LIMIT 1").fetchone():
+        if store.has_active_reviews(db):
             raise HTTPException(409, "A review is already running.")
         claim_ids = [
             row["id"]

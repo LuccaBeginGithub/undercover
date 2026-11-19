@@ -18,6 +18,7 @@ const row: QueueRow = {
   amount_claimed: 1010,
   status: "waiting",
   decision_outcome: null,
+  payout: null,
 };
 const original: Claim = {
   ...row,
@@ -129,7 +130,10 @@ it("opens the queue, filters it and displays instructions", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Show all claims" }));
   expect(screen.getByText("$1,010.00")).toBeDefined();
   expect(screen.getByRole("columnheader", { name: "Decision" })).toBeDefined();
+  expect(screen.getByRole("columnheader", { name: "Payout" })).toBeDefined();
   expect(screen.getByRole("cell", { name: "No decision" })).toBeDefined();
+  expect(screen.getByRole("cell", { name: "—" })).toBeDefined();
+  expect(screen.queryByText("Claims operations")).toBeNull();
   route("instructions");
   expect(await screen.findByText("Apply the policy wording.")).toBeDefined();
   expect(screen.queryByRole("textbox")).toBeNull();
@@ -167,16 +171,15 @@ it("recovers from an API failure", async () => {
   expect(await screen.findByText("TEST-01")).toBeDefined();
 });
 
-it("starts the queue once and shows the running progress", async () => {
+it("starts the queue once and disables the button while it runs", async () => {
   const fetcher = serve();
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Process queue" }));
-  expect(await screen.findByText(/0 of 1 attempted/)).toBeDefined();
+  const button = await screen.findByRole<HTMLButtonElement>("button", {
+    name: "Processing queue…",
+  });
   expect(
     fetcher.mock.calls.filter(([, options]) => options?.method === "POST"),
   ).toEqual([["/api/queue-review", { method: "POST" }]]);
-  expect(
-    screen.getByRole<HTMLButtonElement>("button", { name: "Processing queue…" })
-      .disabled,
-  ).toBe(true);
+  expect(button.disabled).toBe(true);
 });

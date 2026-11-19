@@ -10,7 +10,7 @@ export const outcomes = {
   decline: "Declined",
   refer: "Referred",
 };
-type Outcome = keyof typeof outcomes;
+export type Outcome = keyof typeof outcomes;
 
 export interface QueueRow {
   claim_id: string;
@@ -20,10 +20,11 @@ export interface QueueRow {
   amount_claimed: number;
   status: Status;
   decision_outcome: Outcome | null;
+  payout: number | null;
 }
 export interface Claim extends Omit<
   QueueRow,
-  "customer_name" | "decision_outcome"
+  "customer_name" | "decision_outcome" | "payout"
 > {
   summary: string;
   story: string;

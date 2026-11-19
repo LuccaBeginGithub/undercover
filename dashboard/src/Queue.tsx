@@ -13,16 +13,7 @@ import { Badge, Notice } from "./Shared";
 
 interface QueueReview {
   status: "running" | "finished" | "interrupted";
-  total: number;
-  attempted: number;
-  needs_retry: number;
 }
-
-const progressLabel = {
-  running: "Queue review in progress",
-  finished: "Queue review finished",
-  interrupted: "Queue review interrupted",
-};
 
 async function loadQueue() {
   const [claims, review] = await Promise.all([
@@ -35,9 +26,11 @@ async function loadQueue() {
 function QueueHeader({
   data,
   refresh,
+  onStarted,
 }: {
   readonly data: Awaited<ReturnType<typeof loadQueue>> | undefined;
   readonly refresh: () => void;
+  readonly onStarted: (review: QueueReview) => void;
 }) {
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState("");
@@ -53,7 +46,8 @@ function QueueHeader({
     setStarting(true);
     setStartError("");
     try {
-      await api<QueueReview>("queue-review", { method: "POST" });
+      const review = await api<QueueReview>("queue-review", { method: "POST" });
+      onStarted(review);
     } catch (e) {
       setStartError(
         e instanceof Error ? e.message : "Unable to start the queue.",
@@ -67,10 +61,7 @@ function QueueHeader({
   return (
     <>
       <header className="page-title">
-        <div>
-          <p className="eyebrow">Claims operations</p>
-          <h1>Claims queue</h1>
-        </div>
+        <h1>Claims queue</h1>
         {data && (
           <div className="queue-actions">
             <span className="counter">{claims.length} claims</span>
@@ -88,25 +79,24 @@ function QueueHeader({
         )}
       </header>
       {startError && <Notice message={startError} />}
-      {review && (
-        <p className="queue-progress" role="status">
-          {progressLabel[review.status]} · {review.attempted} of {review.total}{" "}
-          attempted
-          {review.needs_retry > 0 && <> · {review.needs_retry} to retry</>}
-        </p>
-      )}
     </>
   );
 }
 
 export function Queue() {
-  const { data, error, refresh } = useResource(loadQueue, 2000);
+  const { data, error, refresh, setData } = useResource(loadQueue, 2000);
   const [filter, setFilter] = useState<Status | null>(null);
   const claims = data?.claims ?? [];
   const rows = claims.filter((row) => !filter || row.status === filter);
   return (
     <>
-      <QueueHeader data={data} refresh={refresh} />
+      <QueueHeader
+        data={data}
+        refresh={refresh}
+        onStarted={(review) => {
+          setData((current) => current && { ...current, review });
+        }}
+      />
       {error && <Notice message={error} retry={refresh} />}
       {!data && !error && <p role="status">Loading queue…</p>}
       {data && (
@@ -156,6 +146,7 @@ export function Queue() {
                     <th>Submitted</th>
                     <th className="amount">Requested</th>
                     <th>Decision</th>
+                    <th className="amount">Payout</th>
                     <th>Status</th>
                   </tr>
                 </thead>
@@ -177,12 +168,20 @@ export function Queue() {
                         {money(row.amount_claimed)}
                       </td>
                       <td>
-                        {row.decision_outcome
-                          ? outcomes[row.decision_outcome]
-                          : "No decision"}
+                        <Badge
+                          tone={row.decision_outcome ?? "no_decision"}
+                          text={
+                            row.decision_outcome
+                              ? outcomes[row.decision_outcome]
+                              : "No decision"
+                          }
+                        />
+                      </td>
+                      <td className="amount numeric">
+                        {row.payout === null ? "—" : money(row.payout)}
                       </td>
                       <td>
-                        <Badge status={row.status} />
+                        <Badge tone={row.status} text={statuses[row.status]} />
                       </td>
                     </tr>
                   ))}

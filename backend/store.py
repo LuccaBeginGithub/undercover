@@ -14,6 +14,10 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 
 
+class ResetBlocked(RuntimeError):
+    """The database has an active review."""
+
+
 @contextmanager
 def database(*, write: bool = False) -> Iterator[sqlite3.Connection]:
     path = os.environ.get("UNDERCOVER_DB", str(ROOT / "undercover.sqlite3"))
@@ -57,7 +61,32 @@ def seed(db: sqlite3.Connection, directory: Path) -> None:
     )
 
 
-def initialize(directory: Path = DATA) -> None:
+def has_active_reviews(db: sqlite3.Connection) -> bool:
+    return bool(
+        db.execute("""SELECT EXISTS(SELECT 1 FROM reviews)
+            OR EXISTS(SELECT 1 FROM queue_review WHERE status='running')""").fetchone()[
+            0
+        ]
+    )
+
+
+def clear_pilot_data(db: sqlite3.Connection) -> None:
+    if has_active_reviews(db):
+        raise ResetBlocked(
+            "A review is active. Wait for it to finish before resetting."
+        )
+    for statement in (
+        "DELETE FROM activity",
+        "DELETE FROM payments",
+        "DELETE FROM decisions",
+        "DELETE FROM queue_review",
+        "DELETE FROM claims",
+        "DELETE FROM settings",
+    ):
+        db.execute(statement)
+
+
+def initialize(directory: Path = DATA, *, reset: bool = False) -> None:
     with database(write=True) as db:
         db.execute("""CREATE TABLE IF NOT EXISTS claims(
             id TEXT PRIMARY KEY, evidence TEXT NOT NULL,
@@ -81,6 +110,8 @@ def initialize(directory: Path = DATA) -> None:
         db.execute("""CREATE TABLE IF NOT EXISTS activity(
             id INTEGER PRIMARY KEY, claim_id TEXT REFERENCES claims,
             message TEXT NOT NULL, recorded_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+        if reset:
+            clear_pilot_data(db)
         if not db.execute("SELECT 1 FROM settings LIMIT 1").fetchone():
             seed(db, directory)
 
@@ -124,7 +155,7 @@ def queue(db: sqlite3.Connection) -> list[dict]:
         json_extract(c.evidence, '$.claim_type') AS claim_type,
         json_extract(c.evidence, '$.submitted_on') AS submitted_on,
         json_extract(c.evidence, '$.amount_claimed') AS amount_claimed,
-        d.outcome AS decision_outcome
+        d.outcome AS decision_outcome, d.cents / 100.0 AS payout
         FROM claims AS c LEFT JOIN decisions AS d ON d.claim_id=c.id ORDER BY c.id""")
     return [dict(row) for row in rows]
 
