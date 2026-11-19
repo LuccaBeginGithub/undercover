@@ -21,6 +21,10 @@ Open [the claims queue](http://localhost:5173). The backend serves [API document
 3. For a claim **Waiting for sign-off**, review the proposed amount, select a signing handler and choose **Sign off payment**. The backend records the handler and one simulated payment and marks the claim **Decided**.
 4. Open **Agent instructions** in the navigation to read the instructions in use. If a review fails before saving a decision, the activity explains the interruption and **Start review** becomes available again.
 
+## Queue review API
+
+`POST /api/queue-review` starts the waiting claims in queue order. `GET /api/queue-review` reports the latest run and counts claims that need retry.
+
 ## Verify
 
 Run `npm run check` for lint, formatting, types, unit tests, coverage and Playwright. The Python and browser tests use scripted models and temporary SQLite databases. Playwright starts its own backend on port 8011 and dashboard on 5181, so the development queue can remain open.

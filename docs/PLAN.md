@@ -1,8 +1,8 @@
 # Claims pilot
 
-A handler opens a waiting claim, starts the UnderCover Agent, and watches it read the evidence and apply the policy wording. The handler can then see what the agent decided, why, and how much is payable. An approval over $1,000 stays approved while its payment waits for a handler.
+A handler starts the UnderCover Agent from the claims queue and watches it read the evidence and apply the policy wording. The handler can then open any claim to see what the agent decided, why, and how much is payable. An approval over $1,000 stays approved while its payment waits for a handler.
 
-For the pilot, a handler starts one claim at a time from the dashboard. FastAPI owns claim state and simulated payments in SQLite. The agent and dashboard use the same API, so both see the same decision after a refresh or a backend restart.
+The dashboard can start a review of every waiting claim with one action. FastAPI runs those reviews in queue order and owns claim state and simulated payments in SQLite. The agent and dashboard use the same API, so both see the same decision after a refresh or a backend restart.
 
 ## Phase 1. Put the queue and its evidence behind the API
 
@@ -63,3 +63,19 @@ Drive the React app, FastAPI backend and SQLite database together with Playwrigh
 - [x] From the repo root, `uv sync` and `npm install` succeed. `npm run dev` serves the API and dashboard. Use Playwright MCP to revisit the queue, a claim with its activity, and the instructions page through the Vite proxy.
 - [x] `npm run check` exits 0 with Ruff, Pyright, pytest, Prettier, ESLint, TypeScript, Vitest and Playwright passing. Python and TypeScript meet their existing 80% coverage thresholds. New scripts run on Windows and macOS.
 - [x] At the end of each implementation phase, tick the verified criteria, update `docs/STATUS.md` and commit with the pre-commit hook enabled. The final status includes the commands to run the pilot and its checks, how to configure the OpenRouter key and model override, and how to complete a sign-off.
+
+## Phase 7. Review all waiting claims in queue order
+
+Add a queue-level start operation. Capture the waiting claims when a handler starts the queue and reuse the existing one-claim review for each, in order. Store progress in SQLite so the dashboard can reconnect after a reload. Each claim finishes or returns to waiting before the next review begins.
+
+- [x] `POST /api/queue-review` returns 202 before the first review finishes. The service reviews the captured waiting claims once in queue order and preserves existing decisions and approvals waiting for sign-off.
+- [x] A duplicate queue start, a queue start during a single-claim review, and a single-claim start during queue processing return 409. An empty waiting queue also returns 409.
+- [x] A failed review returns its claim to waiting and later claims still run. `GET /api/queue-review` reports the total attempted and the number needing retry. On backend restart, the interrupted review returns to waiting if it has no decision, and the remaining waiting claims can be started again. The original payment tests still pass.
+
+## Phase 8. Start and follow the queue from the dashboard
+
+Add **Process queue** above the claims table and show progress there. The action applies to all waiting claims even when the table is filtered. Handlers can open claim details or sign off eligible payments while the queue runs.
+
+- [ ] The dashboard sends one start request, shows progress through reload, and disables the action when a review is running or no claims are waiting. The progress summary identifies claims that need retry.
+- [ ] A Playwright test processes the waiting queue with a scripted model. Every waiting claim gets a decision, and an approval above $1,000 remains unpaid until sign-off.
+- [ ] `npm run check` passes and the run guide explains how to process the queue.

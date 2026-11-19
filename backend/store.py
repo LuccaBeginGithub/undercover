@@ -74,6 +74,10 @@ def initialize(directory: Path = DATA) -> None:
         db.execute("""CREATE TABLE IF NOT EXISTS reviews(
             claim_id TEXT PRIMARY KEY REFERENCES claims,
             thread_id TEXT UNIQUE NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS queue_review(
+            id INTEGER PRIMARY KEY CHECK (id = 1), status TEXT NOT NULL,
+            total INTEGER NOT NULL, attempted INTEGER NOT NULL,
+            needs_retry INTEGER NOT NULL)""")
         db.execute("""CREATE TABLE IF NOT EXISTS activity(
             id INTEGER PRIMARY KEY, claim_id TEXT REFERENCES claims,
             message TEXT NOT NULL, recorded_at TEXT DEFAULT CURRENT_TIMESTAMP)""")

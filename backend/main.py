@@ -21,6 +21,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="UnderCover", lifespan=lifespan)
 app.include_router(settlement.router)
 app.include_router(reviews.router)
+app.include_router(reviews.queue_router)
 
 
 @app.get("/api/health", operation_id="health")
