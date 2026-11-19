@@ -119,12 +119,13 @@ def detail(db: sqlite3.Connection, claim_id: str) -> dict:
 
 
 def queue(db: sqlite3.Connection) -> list[dict]:
-    rows = db.execute("""SELECT id AS claim_id, status,
-        json_extract(evidence, '$.customer.name') AS customer_name,
-        json_extract(evidence, '$.claim_type') AS claim_type,
-        json_extract(evidence, '$.submitted_on') AS submitted_on,
-        json_extract(evidence, '$.amount_claimed') AS amount_claimed
-        FROM claims ORDER BY id""")
+    rows = db.execute("""SELECT c.id AS claim_id, c.status,
+        json_extract(c.evidence, '$.customer.name') AS customer_name,
+        json_extract(c.evidence, '$.claim_type') AS claim_type,
+        json_extract(c.evidence, '$.submitted_on') AS submitted_on,
+        json_extract(c.evidence, '$.amount_claimed') AS amount_claimed,
+        d.outcome AS decision_outcome
+        FROM claims AS c LEFT JOIN decisions AS d ON d.claim_id=c.id ORDER BY c.id""")
     return [dict(row) for row in rows]
 
 

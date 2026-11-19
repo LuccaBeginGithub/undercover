@@ -4,6 +4,7 @@ import {
   date,
   label,
   money,
+  outcomes,
   statuses,
   type QueueRow,
   type Status,
@@ -154,6 +155,7 @@ export function Queue() {
                     <th>Claim type</th>
                     <th>Submitted</th>
                     <th className="amount">Requested</th>
+                    <th>Decision</th>
                     <th>Status</th>
                   </tr>
                 </thead>
@@ -173,6 +175,11 @@ export function Queue() {
                       <td>{date(row.submitted_on)}</td>
                       <td className="amount numeric">
                         {money(row.amount_claimed)}
+                      </td>
+                      <td>
+                        {row.decision_outcome
+                          ? outcomes[row.decision_outcome]
+                          : "No decision"}
                       </td>
                       <td>
                         <Badge status={row.status} />

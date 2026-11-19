@@ -17,7 +17,7 @@ test("pays an approval through the agent and shows progress", async ({
 }) => {
   await openAndReview(page, "CLM-1001");
   await expect(
-    page.getByText("Read the policy wording.", { exact: true }),
+    page.getByText("Read the policy wording version 2026.1.", { exact: true }),
   ).toBeVisible();
   await expect(
     page.getByText("Simulated payment recorded", { exact: true }),
@@ -26,6 +26,13 @@ test("pays an approval through the agent and shows progress", async ({
   expect(claim.payment?.amount).toBe(420);
   expect(claim.status).toBe("decided");
   await expect(page.getByText("Section 3", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("Requested model PilotModel")).toBeVisible();
+  await expect(
+    page.getByText(
+      "Read policy POL-2001 (UnderCover Premium), documents and history.",
+    ),
+  ).toBeVisible();
 });
 
 test("holds payment until a handler signs off", async ({ page }) => {
@@ -34,6 +41,13 @@ test("holds payment until a handler signs off", async ({ page }) => {
   const held = await savedClaim(page, "CLM-1002");
   expect(held.payment).toBeNull();
   expect(held.decision?.payout.toFixed(2)).toBe("1000.01");
+  await page.getByRole("link", { name: "← Claims queue" }).click();
+  const row = page.getByRole("row").filter({ hasText: "CLM-1002" });
+  await expect(row.getByRole("cell", { name: "Approved" })).toBeVisible();
+  await expect(
+    row.getByRole("cell", { name: "Waiting for sign-off" }),
+  ).toBeVisible();
+  await row.getByRole("link", { name: "CLM-1002" }).click();
   const blocked = await page.request.post("/api/claims/CLM-1002/payment", {
     data: { amount: 1000.01 },
   });

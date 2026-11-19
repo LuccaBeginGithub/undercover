@@ -375,6 +375,7 @@ small {
 .timeline li {
   padding: 8px 0 8px 20px;
   position: relative;
+  overflow-wrap: anywhere;
 }
 .timeline li:before {
   content: "";

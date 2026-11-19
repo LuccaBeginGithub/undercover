@@ -5,6 +5,13 @@ export const statuses = {
   decided: "Decided",
 };
 export type Status = keyof typeof statuses;
+export const outcomes = {
+  approve: "Approved",
+  decline: "Declined",
+  refer: "Referred",
+};
+type Outcome = keyof typeof outcomes;
+
 export interface QueueRow {
   claim_id: string;
   customer_name: string;
@@ -12,8 +19,12 @@ export interface QueueRow {
   submitted_on: string;
   amount_claimed: number;
   status: Status;
+  decision_outcome: Outcome | null;
 }
-export interface Claim extends Omit<QueueRow, "customer_name"> {
+export interface Claim extends Omit<
+  QueueRow,
+  "customer_name" | "decision_outcome"
+> {
   summary: string;
   story: string;
   incident_date: string;
@@ -55,7 +66,7 @@ export interface Claim extends Omit<QueueRow, "customer_name"> {
   };
   plan: Record<string, string | number>;
   decision: {
-    outcome: "approve" | "decline" | "refer";
+    outcome: Outcome;
     payout: number;
     reason: string;
     section: string;

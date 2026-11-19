@@ -27,9 +27,11 @@ An unset or empty `MODEL_NAME` uses the default. Restart the backend after editi
 ## Process the queue
 
 1. Choose **Process queue** to start every waiting claim in queue order. The progress summary shows how many reviews have finished and how many claims are ready to retry. You can refresh the page or open a claim while the queue runs.
-2. Review the outcome, explanation and policy section. A decline or referral closes the review with zero payout. An approval up to and including $1,000.00 can be paid immediately.
+2. Check the **Decision** and **Status** columns in the queue. Open a claim for its explanation and cited policy section. A decline or referral closes the review with zero payout. An approval up to and including $1,000.00 can be paid immediately.
 3. For a claim **Waiting for sign-off**, review the proposed amount, select a signing handler and choose **Sign off payment**. The backend records the handler and one simulated payment and marks the claim **Decided**.
 4. For a failed review, open the claim to check its activity. Choose **Process queue** to retry waiting claims once the current run finishes. To review a single waiting claim, open it and choose **Start review**.
+
+For new reviews, **Review activity** records the requested model, any different model reported by the provider, the policy ID and plan read, and the policy wording version retrieved. Earlier activity entries may have less detail.
 
 ## Queue review API
 
@@ -41,4 +43,4 @@ Run `npm run check` for lint, formatting, types, unit tests, coverage and Playwr
 
 The full check passed on macOS with Python 3.12 and Node 26. The commands use cross-platform entry points. Windows execution remains unverified.
 
-The verified suite includes 20 Python tests, 4 dashboard component tests and 6 browser tests. Coverage was 99.68% for Python and 96.15% for TypeScript statements. The queue browser test checks progress after refresh, decisions on all waiting claims, and sign-off for an approval over $1,000. Browser checks also covered keyboard navigation, light and dark mode and a live activity update. Model accuracy against the handlers' decisions is reserved for the evaluation build.
+The verified suite includes 20 Python tests, 4 dashboard component tests and 6 browser tests. Coverage was 99.70% for Python and 96.18% for TypeScript statements. Browser tests check queue progress and review activity after refresh, decision labels, and sign-off for approvals over $1,000. Browser checks also covered keyboard navigation and light and dark mode. Model accuracy against the handlers' decisions is reserved for the evaluation build.

@@ -1,6 +1,7 @@
 """The UnderCover Agent."""
 
 import os
+import re
 from collections.abc import Callable
 from typing import Literal
 
@@ -8,6 +9,7 @@ import httpx
 from dotenv import load_dotenv
 from langchain.agents import create_agent
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
@@ -34,16 +36,22 @@ def claim_tools(client: httpx.Client, claim_id: str, on_step: Callable[[str], No
         """Read the assigned claim, documents, customer history, policy and plan."""
         response = client.get(path)
         response.raise_for_status()
-        on_step("Read claim, documents, policy and history.")
-        return response.json()
+        claim = response.json()
+        policy_id = claim["policy"]["policy_id"]
+        plan_name = claim["plan"]["name"]
+        on_step(f"Read policy {policy_id} ({plan_name}), documents and history.")
+        return claim
 
     @tool
     def read_wording() -> str:
         """Read the full policy wording used for this review."""
         response = client.get("/api/policy-wording")
         response.raise_for_status()
-        on_step("Read the policy wording.")
-        return response.json()
+        wording = response.json()
+        version = re.search(r"^Version ([^,\n]+)", wording, re.MULTILINE)
+        suffix = f" version {version[1].strip()}" if version else ""
+        on_step(f"Read the policy wording{suffix}.")
+        return wording
 
     def submit(action: str, body: dict) -> dict:
         response = client.post(f"{path}/{action}", json=body)
@@ -99,8 +107,15 @@ def run(
     with backend() as client:
         instructions = client.get("/api/instructions")
         instructions.raise_for_status()
+        chat_model = llm or model()
+        requested = (
+            chat_model.model_name
+            if isinstance(chat_model, ChatOpenAI)
+            else chat_model.get_name()
+        )
+        on_step(f"Requested model {requested}")
         agent = create_agent(
-            llm or model(),
+            chat_model,
             tools=claim_tools(client, claim_id, on_step),
             system_prompt=instructions.json(),
         )
@@ -108,4 +123,12 @@ def run(
             {"messages": [{"role": "user", "content": f"Review claim {claim_id}."}]},
             config={"configurable": {"thread_id": thread_id}},
         )
-    return result["messages"][-1].text
+    messages = result["messages"]
+    seen = {requested}
+    for message in messages:
+        if isinstance(message, AIMessage):
+            reported = message.response_metadata.get("model_name")
+            if isinstance(reported, str) and reported and reported not in seen:
+                on_step(f"Provider reported model {reported}")
+                seen.add(reported)
+    return messages[-1].text

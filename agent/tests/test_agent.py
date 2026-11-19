@@ -93,11 +93,29 @@ def test_run(tmp_path, monkeypatch, case):
     ]
     if outcome == "approve":
         replies.append(call("pay_claim", {"amount": amount}))
-    replies.append(AIMessage(content="Review complete."))
-    with collect_runs() as trace:
-        assert main.run(claim_id, "test-thread", StubModel(messages=iter(replies))) == (
-            "Review complete."
+    replies.append(
+        AIMessage(
+            content="Review complete.",
+            response_metadata={"model_name": "test-provider/routed-model"},
         )
+    )
+    steps: list[str] = []
+    with collect_runs() as trace:
+        assert (
+            main.run(
+                claim_id,
+                "test-thread",
+                StubModel(messages=iter(replies)),
+                on_step=steps.append,
+            )
+            == "Review complete."
+        )
+    assert steps == [
+        "Requested model StubModel",
+        "Read policy POL-2001 (UnderCover Premium), documents and history.",
+        "Read the policy wording version 2026.1.",
+        "Provider reported model test-provider/routed-model",
+    ]
     run = next(r for r in trace.traced_runs if r.name == "LangGraph")
     assert run.extra["metadata"]["thread_id"] == "test-thread"
     assert run.outputs is not None
@@ -111,6 +129,9 @@ def test_run(tmp_path, monkeypatch, case):
     assert instructions in prompt
     saved = client.get(f"/api/claims/{claim_id}").json()
     assert saved["status"] == status
+    queue = client.get("/api/claims").json()
+    summary = next(row for row in queue if row["claim_id"] == claim_id)
+    assert summary["decision_outcome"] == outcome
     assert saved["decision"] == {
         "outcome": outcome,
         "payout": amount,

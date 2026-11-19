@@ -17,6 +17,7 @@ const row: QueueRow = {
   submitted_on: "2026-05-03",
   amount_claimed: 1010,
   status: "waiting",
+  decision_outcome: null,
 };
 const original: Claim = {
   ...row,
@@ -127,6 +128,8 @@ it("opens the queue, filters it and displays instructions", async () => {
   expect(screen.getByText("No claims in this view.")).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: "Show all claims" }));
   expect(screen.getByText("$1,010.00")).toBeDefined();
+  expect(screen.getByRole("columnheader", { name: "Decision" })).toBeDefined();
+  expect(screen.getByRole("cell", { name: "No decision" })).toBeDefined();
   route("instructions");
   expect(await screen.findByText("Apply the policy wording.")).toBeDefined();
   expect(screen.queryByRole("textbox")).toBeNull();

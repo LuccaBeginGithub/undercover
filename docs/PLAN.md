@@ -79,3 +79,11 @@ Add **Process queue** above the claims table and show progress there. The action
 - [x] The dashboard sends one start request, shows progress through reload, and disables the action when a review is running or no claims are waiting. The progress summary shows how many claims need retry.
 - [x] A Playwright test processes the waiting queue with a scripted model. Every waiting claim gets a decision, and an approval above $1,000 remains unpaid until sign-off.
 - [x] `npm run check` passes and the run guide explains how to process the queue.
+
+## Phase 9. Show what the agent used and decided
+
+Record model and policy retrieval details in the existing claim activity. Add a Decision column to the queue so handlers can see the outcome alongside the claim's status.
+
+- [x] New review activity records the model requested, any different model reported by the provider, the policy ID and plan read, and the wording version retrieved. Reloading a claim preserves those entries.
+- [x] The queue shows Approved, Declined, Referred, or No decision. An approval awaiting sign-off shows Approved and Waiting for sign-off together.
+- [x] Scripted reviews verify the activity and the Decision column in the browser, and `npm run check` passes.

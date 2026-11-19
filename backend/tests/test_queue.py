@@ -27,6 +27,7 @@ def test_seed_and_restart(tmp_path, monkeypatch):
         assert len(claims) == len(seeds) == 25
         assert [c["claim_id"] for c in claims] == sorted(c["claim_id"] for c in seeds)
         assert {c["status"] for c in claims} == {"waiting"}
+        assert all(c["decision_outcome"] is None for c in claims)
         record = client.get("/api/claims/CLM-1001").json()
         assert record["customer"]["name"] == "Maya Patel"
         assert record["customer"]["previous_claims"]
