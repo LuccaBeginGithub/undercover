@@ -20,6 +20,10 @@ function Decision({
   readonly handlers: Handler[];
 }) {
   const { decision, payment } = claim;
+  if (claim.status === "needs_handler")
+    return (
+      <p>Two reviews ended without a decision. Check the review activity.</p>
+    );
   if (!decision)
     return (
       <p>
@@ -34,6 +38,15 @@ function Decision({
       <p className="outcome">{label(decision.outcome)}</p>
       <p>{decision.reason}</p>
       <p className="citation">{decision.section}</p>
+      {(decision.manual_sections?.length ?? 0) > 0 && (
+        <p className="citation">
+          Claims manual {decision.manual_version} ·{" "}
+          {decision.manual_sections?.join(", ")}
+        </p>
+      )}
+      {decision.calculation && decision.calculation !== decision.reason && (
+        <p>{decision.calculation}</p>
+      )}
       {decision.outcome === "approve" && (
         <div className="payout">
           <small>Approved payout</small>

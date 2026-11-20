@@ -73,13 +73,15 @@ function serve() {
   let queueReview: unknown = null;
   const fetcher = vi.fn((url: string, options?: RequestInit) => {
     let body: unknown;
-    if (url.endsWith("/queue-review")) {
+    if (url.endsWith("/queue-review") || url.endsWith("/queue-review/capped")) {
       if (options?.method === "POST")
         queueReview = {
           status: "running",
           total: 1,
           attempted: 0,
           needs_retry: 0,
+          summary: null,
+          items: [],
         };
       body = queueReview;
     } else if (url.endsWith("/run")) {
@@ -111,6 +113,8 @@ function serve() {
     else if (url.endsWith("/handlers"))
       body = [{ handler_id: "H1", name: "Alex", can_approve_over_limit: true }];
     else if (url.endsWith("/claims")) body = [row];
+    else if (url.endsWith("/instructions/queue"))
+      body = "Plan the waiting claims.";
     else if (url.endsWith("/instructions")) body = "Apply the policy wording.";
     else body = claim;
     return Promise.resolve(Response.json(body === undefined ? {} : body));
@@ -136,6 +140,7 @@ it("opens the queue, filters it and displays instructions", async () => {
   expect(screen.queryByText("Claims operations")).toBeNull();
   route("instructions");
   expect(await screen.findByText("Apply the policy wording.")).toBeDefined();
+  expect(screen.getByText("Plan the waiting claims.")).toBeDefined();
   expect(screen.queryByRole("textbox")).toBeNull();
 });
 it("reads evidence, starts review and signs off a saved approval", async () => {
@@ -182,4 +187,32 @@ it("starts the queue once and disables the button while it runs", async () => {
     fetcher.mock.calls.filter(([, options]) => options?.method === "POST"),
   ).toEqual([["/api/queue-review", { method: "POST" }]]);
   expect(button.disabled).toBe(true);
+});
+
+it("validates the trial limit and reports a start error", async () => {
+  const fetcher = serve();
+  const originalFetch = fetcher.getMockImplementation();
+  if (!originalFetch) throw new Error("Missing API mock");
+  fetcher.mockImplementation((url, options) => {
+    if (url.endsWith("/capped"))
+      return Promise.resolve(
+        Response.json({ detail: "Already running" }, { status: 409 }),
+      );
+    return originalFetch(url, options);
+  });
+  render(<App />);
+  const limit = await screen.findByRole("spinbutton", { name: "Trial limit" });
+  const trial = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Run trial",
+  });
+  fireEvent.change(limit, { target: { value: "0" } });
+  expect(trial.disabled).toBe(true);
+  fireEvent.change(limit, { target: { value: "3" } });
+  fireEvent.click(trial);
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Already running",
+  );
+  expect(
+    fetcher.mock.calls.find(([url]) => url.endsWith("/capped"))?.[1]?.body,
+  ).toBe('{"max_claims":3}');
 });

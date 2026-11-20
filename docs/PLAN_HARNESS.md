@@ -44,9 +44,9 @@ Re-read the stored decision when an attempt ends or is interrupted. Resume an ou
 
 Keep **Process queue** for all waiting claims and add a **Trial limit** input with a **Run trial** action. Show the current run's ordered to-do list, its state, links to claims and the final summary in a panel on the queue page. Use the existing polling and UnderCover styles so handlers can follow a run after refresh. Give handler-owned claims a labeled status in the queue and show the section reads on the claim page. Render the two instruction sets under **Running the queue** and **Working a claim** on the read-only instructions page.
 
-- [ ] With Playwright MCP and a paused stub run, start a five-claim trial and see its item states change. Reload the queue and confirm that the active run and order persist. When it finishes, check the summary and confirm the remaining 20 claims still show **Waiting**. Filtering the table does not change the scope of a run.
-- [ ] With Playwright MCP, follow a to-do item to a claim and verify that the wording and manual section reads appear in review activity along with the decision or the reason it was left for a handler. Open an approval awaiting sign-off and complete the existing handler flow. Check that both instruction panels match the API texts.
-- [ ] Check the trial input, status labels, claim links and polling with keyboard navigation in light and dark mode. `npm run check:ts` and `npm run e2e` pass. Component and browser tests cover load and start errors, live updates, reload, the capped API request and sign-off.
+- [x] With Playwright MCP and a paused stub run, start a five-claim trial and see its item states change. Reload the queue and confirm that the active run and order persist. When it finishes, check the summary and confirm the remaining 20 claims still show **Waiting**. Filtering the table does not change the scope of a run.
+- [x] With Playwright MCP, follow a to-do item to a claim and verify that the wording and manual section reads appear in review activity along with the decision or the reason it was left for a handler. Open an approval awaiting sign-off and complete the existing handler flow. Check that both instruction panels match the API texts.
+- [x] Check the trial input, status labels, claim links and polling with keyboard navigation in light and dark mode. `npm run check:ts` and `npm run e2e` pass. Component and browser tests cover load and start errors, live updates, reload, the capped API request and sign-off.
 
 ## Phase 6. Verify and document the build
 

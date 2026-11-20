@@ -10,10 +10,7 @@ import {
   type Status,
 } from "./claims";
 import { Badge, Notice } from "./Shared";
-
-interface QueueReview {
-  status: "running" | "finished" | "interrupted";
-}
+import { QueueRun, type QueueReview } from "./QueueRun";
 
 async function loadQueue() {
   const [claims, review] = await Promise.all([
@@ -34,6 +31,7 @@ function QueueHeader({
 }) {
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState("");
+  const [trialLimit, setTrialLimit] = useState("5");
   const claims = data?.claims ?? [];
   const review = data?.review;
   const running = review?.status === "running";
@@ -42,11 +40,19 @@ function QueueHeader({
     !running &&
     !claims.some((row) => row.status === "in_progress") &&
     claims.some((row) => row.status === "waiting");
-  async function processQueue() {
+  const limit = Number(trialLimit);
+  const validLimit = Number.isSafeInteger(limit) && limit > 0;
+  async function processQueue(cap?: number) {
     setStarting(true);
     setStartError("");
     try {
-      const review = await api<QueueReview>("queue-review", { method: "POST" });
+      const review = await (cap === undefined
+        ? api<QueueReview>("queue-review", { method: "POST" })
+        : api<QueueReview>("queue-review/capped", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ max_claims: cap }),
+          }));
       onStarted(review);
     } catch (e) {
       setStartError(
@@ -75,6 +81,34 @@ function QueueHeader({
             >
               {starting || running ? "Processing queue…" : "Process queue"}
             </button>
+            <form
+              className="trial-actions"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (canStart && validLimit) void processQueue(limit);
+              }}
+            >
+              <label htmlFor="trial-limit">Trial limit</label>
+              <input
+                id="trial-limit"
+                type="number"
+                min="1"
+                step="1"
+                required
+                value={trialLimit}
+                disabled={!canStart}
+                onChange={(event) => {
+                  setTrialLimit(event.target.value);
+                }}
+              />
+              <button
+                type="submit"
+                className="secondary"
+                disabled={!canStart || !validLimit}
+              >
+                Run trial
+              </button>
+            </form>
           </div>
         )}
       </header>
@@ -122,6 +156,7 @@ export function Queue() {
               </button>
             ))}
           </div>
+          {data.review && <QueueRun review={data.review} />}
           <section className="panel queue">
             <div className="section-head">
               <h2>{filter ? statuses[filter] + " claims" : "All claims"}</h2>
