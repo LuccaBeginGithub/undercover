@@ -48,6 +48,10 @@ npm run dev
 
 Use the default model and select **Run trial** with a limit of **5**. The other 20 claims should stay **Waiting**.
 
+The live trial on a freshly seeded database completed all five selected claims on their first attempt. The agent approved four and declined one. Two approvals, for $3,750.00 and $2,240.00, awaited sign-off. All five claims had policy wording and manual sections in their review activity. The other 20 stayed **Waiting** with no review activity.
+
 ## Verify
 
 `npm run check` runs lint, formatting, type checks, unit tests, coverage and Playwright browser tests. Automated tests use scripted models and temporary SQLite databases. Playwright starts its own backend on port 8011 and dashboard on port 5181. The local commands use cross-platform entry points. Windows execution remains unverified.
+
+The full check passed on macOS with Python 3.12.12 and Node 22.22.2. It ran 36 Python tests, 5 dashboard tests and 7 browser tests. Python coverage was 98.53% and dashboard statement coverage was 95.27%.

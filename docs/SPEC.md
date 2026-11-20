@@ -1,4 +1,4 @@
-# The claims pilot
+# UnderCover claims
 
 From the head of claims operations at UnderCover Travel Insurance.
 
@@ -6,28 +6,31 @@ From the head of claims operations at UnderCover Travel Insurance.
 
 UnderCover sells travel insurance on three plans: Economy, Premium and First. Our three claims handlers work through a queue of claims by hand. For each claim, a handler reads the customer's story and documents and checks them against the policy and our policy wording. Then they approve the claim with a payout, decline it or refer it. A claim is referred when it needs someone's judgment or more information, as the claims manual explains.
 
-## The pilot
+## The UnderCover Agent
 
 We want an AI agent, the UnderCover Agent, to work the queue the way a handler does. For each claim it should:
 
-- read the claim, the customer's policy and claim history, and the policy wording
+- read the claim, the customer's policy and claim history, and the relevant sections of the policy wording and claims manual
 - approve, decline or refer the claim
 - work out the payout when it approves
-- explain the decision in two or three sentences, along with the relevant section of the policy
+- explain the decision in two or three sentences and record the relevant wording and manual references
+
+Handlers can start all waiting claims, limit a trial to a chosen number of claims, or start a review for one named claim. The queue agent chooses the order and delegates each claim to a fresh claim agent. It checks for missed work and reports the outcomes at the end of the run. An undecided claim returns to waiting after its first failure. The queue agent retries it during the run. After two failed attempts, the claim is left for a handler.
 
 Our goal is to handle claims straight through, as accurately as our handlers do.
 
 ## What the team needs to see
 
-- The queue, with where each claim stands: waiting, in progress, waiting for sign-off or decided.
+- The queue shows which claims are waiting, in progress, waiting for sign-off, decided or left for a handler.
+- The current run's ordered to-do list and its summary.
 - Each claim in full, with the agent's decision and its reasons.
-- What the agent is doing on a claim while it works, step by step.
-- The agent's instructions, read only.
+- The agent's steps as it works, including which wording and manual sections it read.
+- The queue and claim agents' instructions, read only.
 
 ## Rules
 
 - A payout over $1,000 needs a handler's sign-off. The agent can approve such a claim, but the payment waits until a handler signs off. The system must block the payment until then, even if the agent tries to pay.
-- Decisions follow the policy wording.
+- The policy wording is the contract. The claims manual governs how UnderCover interprets it, checks evidence and handles exceptions.
 - Our handlers' own decisions on these claims are in `data/evals/`. We use them to check the agent's work. The agent must never see them.
 - Amounts are in US dollars.
 
@@ -37,7 +40,6 @@ Everything is in `data/`, described in `data/README.md`: the claims queue, the p
 
 ## Not for now
 
-- The claims manual. For the pilot, the agent works from the policy wording alone.
 - No sign-in. Everyone who uses the screens sees everything.
 - No real payments.
 - No messages to customers.
