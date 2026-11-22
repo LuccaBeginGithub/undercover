@@ -1,12 +1,12 @@
 # Process
 
-`uv sync` and `npm install` at the repo root install everything, including a git pre-commit hook. `npm run dev` starts the backend and the dashboard.
+`uv sync` and `npm install` at the repo root install everything, including a git pre-commit hook. `npm run dev` starts the backend, agent service and dashboard. `npm run seed` reseeds the selected database. See [STATUS.md](STATUS.md) for the run commands.
 
 `npm run check` runs every check:
 
 - Python: ruff (lint and format), pyright, and pytest with 80% coverage
 - TypeScript: ESLint, Prettier, tsc, and vitest with 80% coverage
-- Playwright end-to-end tests
+- Playwright end-to-end tests with a scripted agent service on port 8003
 
 The pre-commit hook runs the format, lint, type and unit test checks on every commit.
 
@@ -31,7 +31,7 @@ When the last phase is done, run `npm run check` and report the results.
 
 ## Rules
 
-- Add tests with each change. Tests never call a model; use a stub model.
+- Add tests with each change. Use SQLite and stub models. Load `.env` for development commands and keep test processes isolated from service credentials.
 - Outside a plan, commit each change once you have checked it.
 - Run `npm run check` before you hand work over.
 - Never use `git commit --no-verify`.

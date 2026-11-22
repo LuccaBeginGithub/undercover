@@ -12,10 +12,12 @@ We want an AI agent, the UnderCover Agent, to work the queue the way a handler d
 
 - read the claim, the customer's policy and claim history, and the relevant sections of the policy wording and claims manual
 - approve, decline or refer the claim
-- work out the payout when it approves
+- calculate the payout with UnderCover's payout rules when it approves
 - explain the decision in two or three sentences and record the relevant wording and manual references
 
-Handlers can start all waiting claims, limit a trial to a chosen number of claims, or start a review for one named claim. The queue agent chooses the order and delegates each claim to a fresh claim agent. It checks for missed work and reports the outcomes at the end of the run. An undecided claim returns to waiting after its first failure. The queue agent retries it during the run. After two failed attempts, the claim is left for a handler.
+Handlers can start all waiting claims, limit a trial to a chosen number of claims, or start a review for one named claim. The queue agent chooses the order and delegates each claim to its own claim agent. The agent resumes an interrupted review on the same attempt and finishes a stopped queue run before new work. It checks for missed work and reports the outcomes at the end of the run. An undecided claim returns to waiting after its first failure. The queue agent retries it during the run. After two failed attempts, the claim is left for a handler.
+
+When an approval needs sign-off, the claim agent pauses. The handler's sign-off moves the claim to **In progress** until the agent resumes and records the simulated payment. The sign-off stands if the agent is offline.
 
 Our goal is to handle claims straight through, as accurately as our handlers do.
 

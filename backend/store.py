@@ -1,16 +1,21 @@
-"""SQLite storage for the claims pilot."""
+"""Transactions and claim records shared by SQLite and Postgres."""
 
 import json
 import os
-import sqlite3
 from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
+from datetime import UTC, datetime
 from decimal import Decimal
+from functools import cache
 from pathlib import Path
 
 from fastapi import HTTPException
+from psycopg import Connection as PostgresConnection
+from sqlalchemy import URL, Connection, create_engine, inspect, select, table, text
+from sqlalchemy.engine import RowMapping, make_url
+from sqlalchemy.pool import NullPool
 
-from backend import queue_state
+from backend import schema
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
@@ -20,17 +25,67 @@ class ResetBlocked(RuntimeError):
     """The database has an active review."""
 
 
+@cache
+def postgres_engine(url: str):
+    return create_engine(
+        make_url(url).set(drivername="postgresql+psycopg"),
+        connect_args={"options": "-c search_path=undercover -c timezone=UTC"},
+        pool_size=4,
+        max_overflow=0,
+        pool_recycle=600,
+        skip_autocommit_rollback=True,
+    )
+
+
+def sqlite_path() -> str:
+    return os.environ.get("UNDERCOVER_DB", str(ROOT / "undercover.sqlite3"))
+
+
+def utc_now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def close() -> None:
+    if url := os.getenv("DATABASE_URL"):
+        postgres_engine(url).dispose()
+
+
 @contextmanager
-def database(*, write: bool = False) -> Iterator[sqlite3.Connection]:
-    path = os.environ.get("UNDERCOVER_DB", str(ROOT / "undercover.sqlite3"))
-    with closing(sqlite3.connect(path)) as db, db:
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA foreign_keys = ON")
-        db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+def database(*, write: bool = False) -> Iterator[Connection]:
+    url = os.getenv("DATABASE_URL")
+    if url:
+        engine = postgres_engine(url)
+        if not write:
+            # Reads can return as soon as the pooler sends the query result.
+            with engine.connect() as db:
+                yield db.execution_options(isolation_level="AUTOCOMMIT")
+            return
+        with engine.begin() as db:
+            # Match SQLite's single writer for the related review and queue updates.
+            db.execute(text("SELECT pg_advisory_xact_lock(751003)"))
+            yield db
+        return
+
+    engine = create_engine(
+        URL.create("sqlite", database=sqlite_path()), poolclass=NullPool
+    )
+    with engine.begin() as db:
+        db.exec_driver_sql("PRAGMA foreign_keys = ON")
+        db.exec_driver_sql("BEGIN IMMEDIATE" if write else "BEGIN")
         yield db
 
 
-def seed(db: sqlite3.Connection, directory: Path) -> None:
+@contextmanager
+def batch_writes(db: Connection) -> Iterator[None]:
+    connection = db.connection.driver_connection
+    if isinstance(connection, PostgresConnection):
+        with connection.pipeline():
+            yield
+    else:
+        yield
+
+
+def seed(db: Connection, directory: Path) -> None:
     def read(name: str):
         return json.loads((directory / name).read_text(encoding="utf-8"))
 
@@ -48,141 +103,179 @@ def seed(db: sqlite3.Connection, directory: Path) -> None:
             "plan": plans[policy["plan"]],
         }
         db.execute(
-            "INSERT INTO claims(id, evidence) VALUES (?,?)",
-            (record["claim_id"], json.dumps(evidence)),
+            schema.claims.insert().values(
+                id=record["claim_id"], evidence=json.dumps(evidence)
+            )
         )
+
     company = read("company.json")
     settings = {
         "handlers": read("handlers.json"),
         "limit_cents": int(Decimal(str(company["payout_approval_limit"])) * 100),
         "wording": (directory / "policy_wording.md").read_text(encoding="utf-8"),
     }
-    db.executemany(
-        "INSERT INTO settings VALUES (?,?)",
-        [(key, json.dumps(value)) for key, value in settings.items()],
+    db.execute(
+        schema.settings.insert(),
+        [{"key": key, "value": json.dumps(value)} for key, value in settings.items()],
     )
 
 
-def has_active_reviews(db: sqlite3.Connection) -> bool:
+def has_active_reviews(db: Connection) -> bool:
     return bool(
-        db.execute("""SELECT EXISTS(SELECT 1 FROM reviews)
-            OR EXISTS(SELECT 1 FROM queue_review WHERE status='running')""").fetchone()[
-            0
-        ]
+        db.execute(
+            text("""
+        SELECT EXISTS(SELECT 1 FROM reviews JOIN claims ON reviews.claim_id=claims.id
+            WHERE claims.status <> 'waiting_for_sign_off')
+        OR EXISTS(SELECT 1 FROM queue_review WHERE status='running')
+    """)
+        ).scalar_one()
     )
 
 
-def clear_pilot_data(db: sqlite3.Connection) -> None:
+def clear_pilot_data(db: Connection) -> None:
     if has_active_reviews(db):
         raise ResetBlocked(
             "A review is active. Wait for it to finish before resetting."
         )
-    for statement in (
-        "DELETE FROM activity",
-        "DELETE FROM payments",
-        "DELETE FROM decision_references",
-        "DELETE FROM decisions",
-        "DELETE FROM queue_review",
-        "DELETE FROM review_failures",
-        "DELETE FROM claims",
-        "DELETE FROM settings",
-    ):
-        db.execute(statement)
+    for product_table in reversed(schema.metadata.sorted_tables):
+        db.execute(product_table.delete())
+    existing = set(inspect(db).get_table_names())
+    for name in ("checkpoint_writes", "checkpoint_blobs", "checkpoints", "writes"):
+        if name in existing:
+            db.execute(table(name).delete())
 
 
 def initialize(directory: Path = DATA, *, reset: bool = False) -> None:
     with database(write=True) as db:
-        db.execute("""CREATE TABLE IF NOT EXISTS claims(
-            id TEXT PRIMARY KEY, evidence TEXT NOT NULL,
-            status TEXT NOT NULL DEFAULT 'waiting')""")
-        db.execute(
-            "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT)"
-        )
-        db.execute("""CREATE TABLE IF NOT EXISTS decisions(
-            claim_id TEXT PRIMARY KEY REFERENCES claims, outcome TEXT NOT NULL,
-            cents INTEGER NOT NULL, reason TEXT NOT NULL, section TEXT NOT NULL)""")
-        db.execute("""CREATE TABLE IF NOT EXISTS payments(
-            claim_id TEXT PRIMARY KEY REFERENCES decisions, cents INTEGER NOT NULL,
-            handler_id TEXT, paid_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
-        db.execute("""CREATE TABLE IF NOT EXISTS decision_references(
-            claim_id TEXT PRIMARY KEY REFERENCES decisions,
-            manual_version TEXT NOT NULL,
-            manual_sections TEXT NOT NULL, calculation TEXT NOT NULL,
-            decided_by TEXT NOT NULL, decided_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
-        db.execute("""CREATE TABLE IF NOT EXISTS reviews(
-            claim_id TEXT PRIMARY KEY REFERENCES claims,
-            thread_id TEXT UNIQUE NOT NULL)""")
-        db.execute("""CREATE TABLE IF NOT EXISTS review_failures(
-            claim_id TEXT PRIMARY KEY REFERENCES claims, failures INTEGER NOT NULL)""")
-        db.execute("""CREATE TABLE IF NOT EXISTS queue_review(
-            id INTEGER PRIMARY KEY CHECK (id = 1), status TEXT NOT NULL,
-            total INTEGER NOT NULL, attempted INTEGER NOT NULL,
-            needs_retry INTEGER NOT NULL)""")
-        queue_state.initialize(db)
-        db.execute("""CREATE TABLE IF NOT EXISTS activity(
-            id INTEGER PRIMARY KEY, claim_id TEXT REFERENCES claims,
-            message TEXT NOT NULL, recorded_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+        if db.dialect.name == "postgresql":
+            db.execute(text("CREATE SCHEMA IF NOT EXISTS undercover"))
+        schema.metadata.create_all(db)
         if reset:
             clear_pilot_data(db)
-        if not db.execute("SELECT 1 FROM settings LIMIT 1").fetchone():
+        if db.execute(select(schema.settings.c.key).limit(1)).first() is None:
             seed(db, directory)
 
 
-def setting(db: sqlite3.Connection, key: str):
+def setting(db: Connection, key: str):
+    table = schema.settings
     return json.loads(
-        db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()[0]
+        db.execute(select(table.c.value).where(table.c.key == key)).scalar_one()
     )
 
 
-def claim_row(db: sqlite3.Connection, claim_id: str) -> sqlite3.Row:
-    row = db.execute("SELECT * FROM claims WHERE id=?", (claim_id,)).fetchone()
+def claim_row(db: Connection, claim_id: str):
+    row = (
+        db.execute(select(schema.claims).where(schema.claims.c.id == claim_id))
+        .mappings()
+        .first()
+    )
     if row is None:
         raise HTTPException(404, "Claim not found.")
     return row
 
 
-def detail(db: sqlite3.Connection, claim_id: str) -> dict:
-    row = claim_row(db, claim_id)
-    saved = db.execute(
-        """SELECT outcome, cents / 100.0 AS payout, reason, section
-        FROM decisions WHERE claim_id=?""",
-        (claim_id,),
-    ).fetchone()
-    decision = dict(saved) if saved else None
-    if decision is not None:
-        references = db.execute(
-            """SELECT manual_version, manual_sections, calculation, decided_by,
-            decided_at FROM decision_references WHERE claim_id=?""",
-            (claim_id,),
-        ).fetchone()
-        if references is not None:
-            decision.update(dict(references))
-            decision["manual_sections"] = json.loads(decision["manual_sections"])
-    payment = db.execute(
-        """SELECT cents / 100.0 AS amount, handler_id, paid_at
-        FROM payments WHERE claim_id=?""",
-        (claim_id,),
-    ).fetchone()
+def detail_row(db: Connection, claim_id: str):
+    row = (
+        db.execute(
+            text("""
+            SELECT c.evidence, c.status, d.outcome, d.cents AS decision_cents, d.reason,
+                d.section, r.manual_version, r.manual_sections, r.calculation,
+                r.decided_at, r.decided_by, p.cents AS paid_cents, p.paid_at,
+                p.handler_id AS payment_handler, s.handler_id AS signing_handler,
+                s.signed_off_at,
+                (SELECT value FROM settings WHERE key='handlers') AS handlers,
+                (SELECT value FROM settings WHERE key='limit_cents') AS limit_cents
+            FROM claims c
+            LEFT JOIN decisions d ON d.claim_id=c.id
+            LEFT JOIN decision_references r ON r.claim_id=c.id
+            LEFT JOIN payments p ON p.claim_id=c.id
+            LEFT JOIN signoffs s ON s.claim_id=c.id
+            WHERE c.id=:claim_id
+        """),
+            {"claim_id": claim_id},
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        raise HTTPException(404, "Claim not found.")
+    return row
+
+
+def decision_detail(row: RowMapping) -> dict | None:
+    if row["outcome"] is None:
+        return None
+    decision = {key: row[key] for key in ("outcome", "reason", "section")}
+    decision["payout"] = row["decision_cents"] / 100
+    if row["manual_version"] is not None:
+        decision.update(
+            {
+                key: row[key]
+                for key in (
+                    "manual_version",
+                    "calculation",
+                    "decided_at",
+                    "decided_by",
+                )
+            }
+        )
+        decision["manual_sections"] = json.loads(row["manual_sections"])
+    return decision
+
+
+def signoff_detail(row: RowMapping) -> dict | None:
+    if row["signing_handler"] is None:
+        return None
+    return {"handler_id": row["signing_handler"], "signed_off_at": row["signed_off_at"]}
+
+
+def payment_detail(row: RowMapping) -> dict | None:
+    if row["paid_cents"] is None:
+        return None
     return {
-        **json.loads(row["evidence"]),
-        "status": row["status"],
-        "decision": decision,
-        "payment": dict(payment) if payment else None,
+        "amount": row["paid_cents"] / 100,
+        "handler_id": row["payment_handler"],
+        "paid_at": row["paid_at"],
+        "signed_off_at": row["signed_off_at"],
     }
 
 
-def queue(db: sqlite3.Connection) -> list[dict]:
-    rows = db.execute("""SELECT c.id AS claim_id, c.status,
-        json_extract(c.evidence, '$.customer.name') AS customer_name,
-        json_extract(c.evidence, '$.claim_type') AS claim_type,
-        json_extract(c.evidence, '$.submitted_on') AS submitted_on,
-        json_extract(c.evidence, '$.amount_claimed') AS amount_claimed,
-        d.outcome AS decision_outcome, d.cents / 100.0 AS payout
-        FROM claims AS c LEFT JOIN decisions AS d ON d.claim_id=c.id ORDER BY c.id""")
-    return [dict(row) for row in rows]
+def claim_detail(row: RowMapping) -> dict:
+    return {
+        **json.loads(row["evidence"]),
+        "status": row["status"],
+        "decision": decision_detail(row),
+        "signoff": signoff_detail(row),
+        "payment": payment_detail(row),
+    }
 
 
-def event(db: sqlite3.Connection, claim_id: str, message: str):
+def detail(db: Connection, claim_id: str) -> dict:
+    return claim_detail(detail_row(db, claim_id))
+
+
+def queue(db: Connection) -> list[dict]:
+    rows = db.execute(
+        text("""
+        SELECT c.id AS claim_id, c.status, c.evidence, d.outcome AS decision_outcome,
+        d.cents / 100.0 AS payout FROM claims c
+        LEFT JOIN decisions d ON d.claim_id=c.id ORDER BY c.id
+    """)
+    ).mappings()
+    return [queue_entry(dict(row)) for row in rows]
+
+
+def queue_entry(row: dict) -> dict:
+    evidence = json.loads(row.pop("evidence"))
+    row.update(
+        {key: evidence[key] for key in ("claim_type", "submitted_on", "amount_claimed")}
+    )
+    row["customer_name"] = evidence["customer"]["name"]
+    row["payout"] = float(row["payout"]) if row["payout"] is not None else None
+    return row
+
+
+def event(db: Connection, claim_id: str, message: str):
     db.execute(
-        "INSERT INTO activity(claim_id,message) VALUES (?,?)", (claim_id, message)
+        schema.activity.insert().inline().values(claim_id=claim_id, message=message)
     )

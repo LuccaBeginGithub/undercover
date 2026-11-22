@@ -1,0 +1,46 @@
+from contextlib import contextmanager
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from agent import main, service
+from backend import agent_client
+
+
+@pytest.fixture
+def connected_agent(monkeypatch):
+    @contextmanager
+    def connect(client):
+        def proxy(request):
+            response = client.request(
+                request.method,
+                request.url.path,
+                content=request.content,
+                headers=request.headers,
+            )
+            return httpx.Response(response.status_code, content=response.content)
+
+        monkeypatch.setattr(
+            main,
+            "backend",
+            lambda: httpx.Client(
+                base_url="http://testserver", transport=httpx.MockTransport(proxy)
+            ),
+        )
+        with TestClient(service.app) as agent, monkeypatch.context() as patch:
+            patch.setattr(agent_client, "notify", agent.post)
+            worker = service.app.state.worker
+            worker.queue_worker.submit(lambda: None).result(timeout=5)
+            try:
+                yield agent
+            finally:
+                worker.queue_worker.submit(lambda: None).result(timeout=15)
+                worker.claim_workers.shutdown()
+
+    return connect
+
+
+@pytest.fixture(autouse=True)
+def offline_notifications(monkeypatch):
+    monkeypatch.setattr(agent_client, "notify", lambda _path: None)

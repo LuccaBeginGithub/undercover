@@ -20,13 +20,22 @@ class StubModel(GenericFakeChatModel):
             "list_reference_sections",
             "read_sections",
             "record_decision",
-            "pay_claim",
+            "calculate_payout",
         }
         return self
 
 
 def call(name, args):
-    return AIMessage(content="", tool_calls=[{"id": name, "name": name, "args": args}])
+    return AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "id": name,
+                "name": name,
+                "args": {"decision": args} if name == "record_decision" else args,
+            }
+        ],
+    )
 
 
 @pytest.mark.parametrize(
@@ -73,7 +82,7 @@ def test_run(tmp_path, monkeypatch, case):
             items=[{"description": "Bag", "amount": 400}],
             documents=[{"name": "Police report", "content": "Theft confirmed."}],
         )
-        db.execute(
+        db.exec_driver_sql(
             "INSERT INTO claims VALUES (?, ?, 'in_progress')",
             (claim_id, json.dumps(record)),
         )
@@ -95,14 +104,18 @@ def test_run(tmp_path, monkeypatch, case):
             },
         ),
     ]
-    if outcome == "approve":
-        replies.append(call("pay_claim", {"amount": amount}))
-    replies.append(
-        AIMessage(
-            content="Review complete.",
-            response_metadata={"model_name": "test-provider/routed-model"},
+    if amount == 210:
+        replies.insert(
+            -1,
+            call(
+                "calculate_payout",
+                {
+                    "benefit": "baggage",
+                    "lines": [{"description": "Bag", "amount": 400, "kind": "item"}],
+                    "paid_by_others": 40,
+                },
+            ),
         )
-    )
     steps: list[str] = []
     with collect_runs() as trace:
         assert (
@@ -112,15 +125,12 @@ def test_run(tmp_path, monkeypatch, case):
                 StubModel(messages=iter(replies)),
                 on_step=steps.append,
             )
-            == "Review complete."
+            == "Decision submitted."
         )
-    assert steps == [
-        "Requested model StubModel",
-        "Read policy POL-2001 (UnderCover Premium), documents and history.",
-        "Read policy wording 2026.1, section 10: How we work out your payment.",
-        "Read claims manual 2026.2, section 6: Working out the payout.",
-        "Provider reported model test-provider/routed-model",
-    ]
+    assert "Requested model StubModel" in steps
+    assert "Read policy POL-2001 (UnderCover Premium), documents and history." in steps
+    assert any("How we work out your payment" in step for step in steps)
+    assert any("Working out the payout" in step for step in steps)
     run = next(r for r in trace.traced_runs if r.name == "LangGraph")
     assert run.extra["metadata"]["thread_id"] == "test-thread"
     assert run.outputs is not None
@@ -149,7 +159,7 @@ def test_run(tmp_path, monkeypatch, case):
         "calculation": reason,
         "decided_by": "UnderCover Agent",
     }
-    if amount == 210:
+    if outcome == "approve" and status == "decided":
         assert saved["payment"]["amount"] == 210
     else:
         assert saved["payment"] is None
@@ -205,7 +215,7 @@ def test_use_manual(tmp_path, monkeypatch, case):
         monkeypatch.setattr(main, "backend", lambda: client)
         claim_id = "CLM-1001"
         with store.database(write=True) as db:
-            db.execute(
+            db.exec_driver_sql(
                 "UPDATE claims SET status='in_progress', evidence=json_set(evidence, "
                 "'$.story', ?) WHERE id=?",
                 (story, claim_id),
@@ -224,7 +234,6 @@ def test_use_manual(tmp_path, monkeypatch, case):
                     "basis": {"manual_sections": [manual], "calculation": reason},
                 },
             ),
-            AIMessage(content="Review complete."),
         ]
 
         def log(message):

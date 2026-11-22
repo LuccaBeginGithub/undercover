@@ -1,30 +1,28 @@
 """The UnderCover backend."""
 
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
 from starlette.concurrency import run_in_threadpool
 
-from backend import references, reviews, settlement, store
+from backend import payout_api, references, reviews, settlement, store
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
-    store.initialize()
-    reviews.recover_interrupted()
-    workers = ThreadPoolExecutor()
-    app.state.workers = workers
+async def lifespan(_app: FastAPI):
+    await run_in_threadpool(store.initialize)
     try:
         yield
     finally:
-        await run_in_threadpool(workers.shutdown)
+        await run_in_threadpool(store.close)
 
 
 app = FastAPI(title="UnderCover", lifespan=lifespan)
 app.include_router(settlement.router)
+app.include_router(payout_api.router)
 app.include_router(reviews.router)
+app.include_router(reviews.agent_router)
 app.include_router(reviews.queue_router)
 app.include_router(references.router)
 

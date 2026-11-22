@@ -1,7 +1,7 @@
 # Tech stack
 
-- `backend/` uses FastAPI and SQLite for claims, decisions, payments, run progress and the ordered to-do list. Every API operation has an `operation_id`, a one-line docstring and required inputs. A payment is a separate operation that takes the approved amount.
-- `agent/` uses LangChain's `create_agent` on OpenRouter. `agent.queue.run(run_id, target)` plans and delegates a queue run. `agent.main.run(claim_id, thread_id)` reviews one claim in a fresh thread. The agents use the backend API for instructions, queue actions, claim evidence, and numbered wording and manual sections. The default is `deepseek/deepseek-v4.1-flash-1017` at low reasoning effort. Set `MODEL_NAME` in the root `.env` to use a different model, such as `openrouter/free`.
+- `backend/` uses FastAPI and SQLAlchemy Core. Set `DATABASE_URL` to a Supabase session pooler URI to store app data in the `undercover` schema. Local runs and tests can use SQLite. Every API operation has an `operation_id`, a one-line docstring and required inputs. Payment is a separate operation that takes the recorded approval amount and enforces sign-off.
+- `agent/` runs a synchronous LangGraph claim graph with a checkpoint after each step. It uses Postgres on Supabase and SQLite locally. The queue agent uses LangChain's `create_agent`. The agent service accepts work through `UNDERCOVER_AGENT` (default `http://127.0.0.1:8002`) and resumes saved attempts. Use Langfuse credentials to trace each claim thread across invocations. The default model is `deepseek/deepseek-v4.1-flash-1017` at low reasoning effort. Set `MODEL_NAME` to override it.
 - `dashboard/`: React, Vite and TypeScript.
 - `e2e/`: Playwright tests.
 - `data/`: the business data the backend starts from. The agent never sees `data/evals/`, which holds the answer key.

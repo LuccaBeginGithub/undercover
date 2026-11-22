@@ -57,12 +57,23 @@ test("holds payment until a handler signs off", async ({ page }) => {
   });
   expect(blocked.status()).toBe(409);
   await page.getByLabel("Signing handler").selectOption("HND-01");
+  const signoffResponse = page.waitForResponse((response) =>
+    response.url().endsWith("/sign-off"),
+  );
   await page.getByRole("button", { name: "Sign off payment" }).click();
+  expect(await (await signoffResponse).json()).toMatchObject({
+    status: "in_progress",
+    payment: null,
+    signoff: { handler_id: "HND-01" },
+  });
   await expect(
     page.getByText("Simulated payment recorded · Dana Whitfield"),
   ).toBeVisible();
   await page.reload();
   await expect(page.getByText("Decided", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(/^Signed off [A-Z][a-z]{2} \d.* UTC$/),
+  ).toBeVisible();
   const paid = await savedClaim(page, "CLM-1002");
   expect(paid.payment).toMatchObject({ amount: 1000.01, handler_id: "HND-01" });
   await expect(

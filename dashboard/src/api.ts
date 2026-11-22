@@ -15,7 +15,10 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export function useResource<T>(load: () => Promise<T>, interval = 0) {
+export function useResource<T>(
+  load: () => Promise<T>,
+  interval: number | ((value?: T) => number) = 0,
+) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
@@ -23,8 +26,9 @@ export function useResource<T>(load: () => Promise<T>, interval = 0) {
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
+      let result: T | undefined;
       try {
-        const result = await load();
+        result = await load();
         if (active) {
           setData(result);
           setError("");
@@ -35,10 +39,12 @@ export function useResource<T>(load: () => Promise<T>, interval = 0) {
             e instanceof Error ? e.message : "Unable to reach UnderCover.",
           );
       } finally {
-        if (active && interval)
+        const delay =
+          typeof interval === "function" ? interval(result) : interval;
+        if (active && delay)
           timer = setTimeout(() => {
             void refresh();
-          }, interval);
+          }, delay);
       }
     }
     void refresh();

@@ -12,6 +12,18 @@ import {
 import { Badge, Notice } from "./Shared";
 import { Evidence } from "./Evidence";
 
+function dateTime(value: string) {
+  const iso = value.replace(" ", "T").replace(/([+-]\d{2})$/, "$1:00");
+  const utc = /(?:Z|[+-]\d{2}:?\d{2})$/.test(iso) ? iso : iso + "Z";
+  return (
+    new Intl.DateTimeFormat("en-US", {
+      dateStyle: "medium",
+      timeStyle: "medium",
+      timeZone: "UTC",
+    }).format(new Date(utc)) + " UTC"
+  );
+}
+
 function Decision({
   claim,
   handlers,
@@ -52,9 +64,14 @@ function Decision({
           <small>Approved payout</small>
           <strong>{money(decision.payout)}</strong>
           {payment ? (
-            <p>
-              Simulated payment recorded{handler ? " · " + handler.name : ""}
-            </p>
+            <>
+              <p>
+                Simulated payment recorded{handler ? " · " + handler.name : ""}
+              </p>
+              {payment.signed_off_at && (
+                <p>Signed off {dateTime(payment.signed_off_at)}</p>
+              )}
+            </>
           ) : (
             <p>
               {claim.status === "waiting_for_sign_off"
@@ -67,25 +84,41 @@ function Decision({
     </>
   );
 }
+function claimPollInterval(claim?: Claim) {
+  return claim?.status === "in_progress" &&
+    claim.decision?.outcome === "approve"
+    ? 200
+    : 1000;
+}
+
+const loadHandlers = () => api<Handler[]>("handlers");
+
 export function ClaimView({ id }: { readonly id: string }) {
   const path = "claims/" + encodeURIComponent(id);
-  const load = useCallback(async () => {
-    const [claim, activity, handlers] = await Promise.all([
-      api<Claim>(path),
-      api<Step[]>(path + "/activity"),
-      api<Handler[]>("handlers"),
-    ]);
-    return { claim, activity, handlers };
-  }, [path]);
-  const { data, error, refresh } = useResource(load, 1000);
+  const loadClaim = useCallback(() => api<Claim>(path), [path]);
+  const loadActivity = useCallback(
+    () => api<Step[]>(path + "/activity"),
+    [path],
+  );
+  const claimResource = useResource(loadClaim, claimPollInterval);
+  const activityResource = useResource(loadActivity, 2000);
+  const handlerResource = useResource(loadHandlers);
+  const error =
+    claimResource.error || activityResource.error || handlerResource.error;
   const [handler, setHandler] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
+  function refresh() {
+    claimResource.refresh();
+    activityResource.refresh();
+    if (handlerResource.error) handlerResource.refresh();
+  }
+
   async function act(action: "run" | "sign-off") {
     setProblem("");
     setBusy(true);
     try {
-      await api(path + "/" + action, {
+      const saved = await api<Claim>(path + "/" + action, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body:
@@ -93,6 +126,9 @@ export function ClaimView({ id }: { readonly id: string }) {
             ? JSON.stringify({ handler_id: handler })
             : undefined,
       });
+      if (action === "sign-off") {
+        claimResource.setData(saved);
+      }
     } catch (e) {
       setProblem(e instanceof Error ? e.message : "Action failed.");
     } finally {
@@ -100,13 +136,15 @@ export function ClaimView({ id }: { readonly id: string }) {
       setBusy(false);
     }
   }
-  if (!data)
+  const activity = activityResource.data;
+  const handlers = handlerResource.data;
+  if (!claimResource.data || !activity || !handlers)
     return error ? (
       <Notice message={error} retry={refresh} />
     ) : (
       <p role="status">Loading claim…</p>
     );
-  const { claim, activity, handlers } = data;
+  const claim = claimResource.data;
   return (
     <>
       <a className="back" href="#queue">

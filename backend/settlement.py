@@ -1,14 +1,15 @@
 """Apply the pilot's decision and simulated payment rules."""
 
 import json
-import sqlite3
 from decimal import Decimal
 from typing import Annotated, Literal, Self
+from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field, StringConstraints, model_validator
+from sqlalchemy import Connection, text
 
-from backend import references, store
+from backend import agent_client, references, schema, store
 
 router = APIRouter(prefix="/api/claims/{claim_id}")
 Money = Annotated[Decimal, Field(ge=0, decimal_places=2, max_digits=14)]
@@ -41,8 +42,9 @@ class SignOff(BaseModel):
     handler_id: Text
 
 
-def set_status(db: sqlite3.Connection, claim_id: str, status: str):
-    db.execute("UPDATE claims SET status=? WHERE id=?", (status, claim_id))
+def set_status(db: Connection, claim_id: str, status: str):
+    table = schema.claims
+    db.execute(table.update().where(table.c.id == claim_id).values(status=status))
 
 
 @router.post("/decision", operation_id="record_decision")
@@ -60,36 +62,67 @@ def record_agent_decision(claim_id: str, decision: AgentDecision) -> dict:
     return save_decision(claim_id, decision)
 
 
+def same_decision(saved: dict, incoming: Decision) -> bool:
+    common = (
+        saved["outcome"] == incoming.outcome
+        and Decimal(str(saved["payout"])) == incoming.payout
+        and saved["reason"] == incoming.reason
+        and saved["section"] == incoming.section
+    )
+    if isinstance(incoming, AgentDecision):
+        return (
+            common
+            and saved.get("calculation") == incoming.calculation
+            and saved.get("manual_sections")
+            == list(dict.fromkeys(incoming.manual_sections))
+        )
+    return common and "calculation" not in saved
+
+
+def save_references(db: Connection, claim_id: str, decision: AgentDecision) -> None:
+    db.execute(
+        schema.decision_references.insert().values(
+            claim_id=claim_id,
+            manual_version=references.version(references.manual()),
+            manual_sections=json.dumps(list(dict.fromkeys(decision.manual_sections))),
+            calculation=decision.calculation,
+            decided_by="UnderCover Agent",
+        )
+    )
+
+
+def approval_status(db: Connection, cents: int) -> str:
+    return (
+        "waiting_for_sign_off"
+        if cents > store.setting(db, "limit_cents")
+        else "in_progress"
+    )
+
+
 def save_decision(claim_id: str, decision: Decision) -> dict:
     with store.database(write=True) as db:
-        record = store.detail(db, claim_id)
-        if record["status"] != "in_progress" or record["decision"]:
+        current = store.detail(db, claim_id)
+        if saved := current["decision"]:
+            if same_decision(saved, decision):
+                return current
+            raise HTTPException(409, "The saved decision is final.")
+        if current["status"] != "in_progress":
             raise HTTPException(409, "A decision requires an active, undecided claim.")
         cents = int(decision.payout * 100)
         db.execute(
-            "INSERT INTO decisions VALUES (?,?,?,?,?)",
-            (claim_id, decision.outcome, cents, decision.reason, decision.section),
+            schema.decisions.insert().values(
+                claim_id=claim_id,
+                outcome=decision.outcome,
+                cents=cents,
+                reason=decision.reason,
+                section=decision.section,
+            )
         )
         if isinstance(decision, AgentDecision):
-            db.execute(
-                """INSERT INTO decision_references
-                (claim_id, manual_version, manual_sections, calculation, decided_by)
-                VALUES (?, ?, ?, ?, ?)""",
-                (
-                    claim_id,
-                    references.version(references.manual()),
-                    json.dumps(list(dict.fromkeys(decision.manual_sections))),
-                    decision.calculation,
-                    "UnderCover Agent",
-                ),
-            )
-        status = "decided"
-        if decision.outcome == "approve":
-            status = (
-                "waiting_for_sign_off"
-                if cents > store.setting(db, "limit_cents")
-                else "in_progress"
-            )
+            save_references(db, claim_id, decision)
+        status = (
+            approval_status(db, cents) if decision.outcome == "approve" else "decided"
+        )
         store.event(db, claim_id, f"Decision recorded: {decision.outcome}.")
         if status == "waiting_for_sign_off":
             store.event(db, claim_id, "Payment is waiting for handler sign-off.")
@@ -97,48 +130,100 @@ def save_decision(claim_id: str, decision: Decision) -> dict:
         return store.detail(db, claim_id)
 
 
-def pay(db: sqlite3.Connection, claim_id: str, cents: int, handler_id: str | None):
-    store.claim_row(db, claim_id)
-    approval = db.execute(
-        "SELECT * FROM decisions WHERE claim_id=?", (claim_id,)
-    ).fetchone()
-    if not approval or approval["outcome"] != "approve" or approval["cents"] != cents:
+def pay(db: Connection, claim_id: str, cents: int) -> dict:
+    row = store.detail_row(db, claim_id)
+    if row["outcome"] != "approve" or row["decision_cents"] != cents:
         raise HTTPException(409, "Payment must match the approved amount.")
-    if cents > store.setting(db, "limit_cents") and handler_id is None:
+    record = store.claim_detail(row)
+    if record["payment"]:
+        return record
+    handler = row["signing_handler"]
+    held = row["status"] == "waiting_for_sign_off"
+    if handler is None and (held or cents > int(row["limit_cents"])):
         raise HTTPException(409, "Handler sign-off is required.")
-    inserted = db.execute(
-        "INSERT INTO payments(claim_id,cents,handler_id) VALUES (?,?,?) "
-        "ON CONFLICT(claim_id) DO NOTHING",
-        (claim_id, cents, handler_id),
-    )
-    if inserted.rowcount:
+
+    paid_at = store.utc_now()
+    with store.batch_writes(db):
+        db.execute(
+            schema.payments.insert()
+            .inline()
+            .values(
+                claim_id=claim_id,
+                cents=cents,
+                handler_id=handler,
+                paid_at=paid_at,
+            )
+        )
         store.event(db, claim_id, "Simulated payment recorded.")
-    set_status(db, claim_id, "decided")
+        set_status(db, claim_id, "decided")
+    record.update(
+        status="decided",
+        payment={
+            "amount": cents / 100,
+            "handler_id": handler,
+            "paid_at": paid_at,
+            "signed_off_at": row["signed_off_at"],
+        },
+    )
+    return record
 
 
 @router.post("/payment", operation_id="pay_claim")
 def pay_claim(claim_id: str, payment: Payment) -> dict:
     """Record a simulated payment for the exact approved amount."""
     with store.database(write=True) as db:
-        pay(db, claim_id, int(payment.amount * 100), None)
-        return store.detail(db, claim_id)
+        return pay(db, claim_id, int(payment.amount * 100))
+
+
+def save_signoff(claim_id: str, handler_id: str) -> dict:
+    with store.database(write=True) as db:
+        row = store.detail_row(db, claim_id)
+        if row["status"] != "waiting_for_sign_off":
+            raise HTTPException(409, "This claim is not waiting for sign-off.")
+        if handler_id not in {
+            h["handler_id"]
+            for h in json.loads(row["handlers"])
+            if h["can_approve_over_limit"]
+        }:
+            raise HTTPException(422, "Choose an eligible claims handler.")
+        signed_off_at = store.utc_now()
+        write_signoff(db, claim_id, handler_id, signed_off_at)
+        record = store.claim_detail(row)
+        record.update(
+            status="in_progress",
+            signoff={
+                "handler_id": handler_id,
+                "signed_off_at": signed_off_at,
+            },
+        )
+        return record
+
+
+def write_signoff(db: Connection, claim_id: str, handler_id: str, signed_off_at: str):
+    with store.batch_writes(db):
+        db.execute(
+            text("""
+                INSERT INTO reviews (claim_id, thread_id) VALUES (:claim_id, :thread_id)
+                ON CONFLICT (claim_id) DO NOTHING
+            """),
+            {"claim_id": claim_id, "thread_id": str(uuid4())},
+        )
+        db.execute(
+            schema.signoffs.insert()
+            .inline()
+            .values(
+                claim_id=claim_id,
+                handler_id=handler_id,
+                signed_off_at=signed_off_at,
+            )
+        )
+        store.event(db, claim_id, f"Signed off by {handler_id}.")
+        set_status(db, claim_id, "in_progress")
 
 
 @router.post("/sign-off", operation_id="sign_off")
-def sign_off(claim_id: str, signoff: SignOff) -> dict:
-    """Sign off as a handler and release the approved simulated payment."""
-    with store.database(write=True) as db:
-        row = store.claim_row(db, claim_id)
-        if row["status"] != "waiting_for_sign_off":
-            raise HTTPException(409, "This claim is not waiting for sign-off.")
-        handlers = store.setting(db, "handlers")
-        if signoff.handler_id not in {
-            h["handler_id"] for h in handlers if h["can_approve_over_limit"]
-        }:
-            raise HTTPException(422, "Choose an eligible claims handler.")
-        cents = db.execute(
-            "SELECT cents FROM decisions WHERE claim_id=?", (claim_id,)
-        ).fetchone()[0]
-        store.event(db, claim_id, f"Signed off by {signoff.handler_id}.")
-        pay(db, claim_id, cents, signoff.handler_id)
-        return store.detail(db, claim_id)
+def sign_off(claim_id: str, signoff: SignOff, tasks: BackgroundTasks) -> dict:
+    """Save a handler's sign-off and notify the agent to resume."""
+    record = save_signoff(claim_id, signoff.handler_id)
+    tasks.add_task(agent_client.notify, f"/claims/{claim_id}/resume")
+    return record

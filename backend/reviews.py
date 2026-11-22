@@ -1,22 +1,20 @@
-"""Run a review in the background and retain its observable steps."""
+"""Reserve reviews and expose the durable work assigned to the agent."""
 
-import logging
-import sqlite3
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import Connection, select, text
 
-from agent import main as agent
-from agent import queue as queue_agent
-from backend import queue_state, settlement, store
+from backend import agent_client, queue_state, schema, settlement, store
 
 router = APIRouter(prefix="/api/claims/{claim_id}")
 queue_router = APIRouter(prefix="/api/queue-review")
 run_router = APIRouter(prefix="/runs/{run_id}")
-logger = logging.getLogger(__name__)
+agent_router = APIRouter(prefix="/api/agent")
 FAILURE_LIMIT = 2
+MODEL_CALL_LIMIT = 30
 
 
 class CappedReview(BaseModel):
@@ -31,12 +29,26 @@ class QueueWork(BaseModel):
     claim_id: str
 
 
-def undecided(db: sqlite3.Connection, claim_id: str) -> None:
+class FinishReview(BaseModel):
+    thread_id: str
+    failed: bool
+
+
+class Activity(BaseModel):
+    message: Annotated[str, Field(min_length=1, max_length=1000)]
+
+
+class FinishQueue(BaseModel):
+    interrupted: bool
+
+
+def undecided(db: Connection, claim_id: str) -> None:
     count = db.execute(
-        """INSERT INTO review_failures VALUES (?, 1)
-        ON CONFLICT(claim_id) DO UPDATE SET failures=failures+1 RETURNING failures""",
-        (claim_id,),
-    ).fetchone()[0]
+        text("""INSERT INTO review_failures VALUES (:claim_id, 1)
+        ON CONFLICT(claim_id) DO UPDATE SET failures=review_failures.failures+1
+        RETURNING failures"""),
+        {"claim_id": claim_id},
+    ).scalar_one()
     if count < FAILURE_LIMIT:
         settlement.set_status(db, claim_id, "waiting")
         store.event(db, claim_id, "No decision saved. Ready to retry.")
@@ -47,74 +59,137 @@ def undecided(db: sqlite3.Connection, claim_id: str) -> None:
         )
 
 
-def finish(db: sqlite3.Connection, claim_id: str, message: str) -> None:
-    store.event(db, claim_id, message)
-    record = store.detail(db, claim_id)
-    if record["decision"] is None:
-        undecided(db, claim_id)
-    elif record["status"] == "in_progress":
-        cents = db.execute(
-            "SELECT cents FROM decisions WHERE claim_id=?", (claim_id,)
-        ).fetchone()[0]
-        settlement.pay(db, claim_id, cents, None)
-    db.execute("DELETE FROM reviews WHERE claim_id=?", (claim_id,))
-    queue_state.close_item(db, claim_id, str(store.claim_row(db, claim_id)["status"]))
-
-
-def recover_interrupted():
-    with store.database(write=True) as db:
-        for row in db.execute("SELECT claim_id FROM reviews").fetchall():
-            finish(db, row[0], "Review interrupted by backend restart.")
-        progress = queue_progress(db)
-        if progress and progress["status"] == "running" and progress["run_id"]:
-            queue_state.finish_run(db, progress["run_id"], interrupted=True)
-        db.execute(
-            "UPDATE queue_review SET status='interrupted' WHERE status='running'"
-        )
-
-
-def review(claim_id: str, thread_id: str):
-    def report(message: str):
-        with store.database(write=True) as db:
-            store.event(db, claim_id, message)
-
-    try:
-        agent.run(claim_id, thread_id, on_step=report)
-        message = "Review finished."
-    except Exception as exc:
-        logger.warning("Review %s stopped (%s)", thread_id, type(exc).__name__)
-        message = "Review failed. Check the model configuration and backend connection."
-    with store.database(write=True) as db:
-        finish(db, claim_id, message)
-
-
-def begin(db: sqlite3.Connection, claim_id: str) -> str:
+def begin(db: Connection, claim_id: str) -> str:
     thread_id = str(uuid4())
-    db.execute("INSERT INTO reviews VALUES (?, ?)", (claim_id, thread_id))
+    db.execute(schema.reviews.insert().values(claim_id=claim_id, thread_id=thread_id))
     settlement.set_status(db, claim_id, "in_progress")
     store.event(db, claim_id, "Review started.")
     return thread_id
 
 
-def queue_progress(db: sqlite3.Connection) -> dict | None:
-    return queue_state.progress(db)
+def finish(db: Connection, claim_id: str, failed: bool) -> None:
+    record = store.detail(db, claim_id)
+    if record["decision"] is None:
+        undecided(db, claim_id)
+    elif (
+        record["decision"]["outcome"] == "approve" and record["status"] == "in_progress"
+    ):
+        store.event(db, claim_id, "Payment is pending. The agent will resume it.")
+        if record["signoff"]:
+            queue_state.close_item(db, claim_id, record["status"])
+        return
+
+    status = store.claim_row(db, claim_id)["status"]
+    queue_state.close_item(db, claim_id, status)
+    if status != "waiting_for_sign_off":
+        table = schema.reviews
+        db.execute(table.delete().where(table.c.claim_id == claim_id))
+    store.event(db, claim_id, "Review failed." if failed else "Review finished.")
 
 
-def queue_running(db: sqlite3.Connection) -> bool:
-    progress = queue_progress(db)
-    return progress is not None and progress["status"] == "running"
+def pending_claims(db: Connection, claim_id: str | None = None) -> list[dict]:
+    result = db.execute(
+        text("""
+            SELECT c.id AS claim_id, r.thread_id, s.handler_id, s.signed_off_at
+            FROM claims c
+            JOIN reviews r ON r.claim_id=c.id
+            LEFT JOIN signoffs s ON s.claim_id=c.id
+            WHERE (
+                c.status <> 'waiting_for_sign_off'
+                OR EXISTS (
+                    SELECT 1 FROM queue_items i
+                    WHERE i.claim_id=c.id AND i.state='in_progress'
+                )
+            ) AND (:all_claims OR c.id=:claim_id)
+            ORDER BY c.id
+        """),
+        {"all_claims": claim_id is None, "claim_id": claim_id or ""},
+    ).mappings()
+    return [pending_ticket(dict(row)) for row in result]
 
 
-def review_queue(run_id: str, target: int):
-    interrupted = True
-    try:
-        queue_agent.run(run_id, target)
-        interrupted = False
-    except Exception as exc:
-        logger.warning("Queue review %s stopped (%s)", run_id, type(exc).__name__)
-    finally:
-        with store.database(write=True) as db:
-            queue_state.finish_run(db, run_id, interrupted=interrupted)
+def pending_ticket(row: dict) -> dict:
+    ticket = {key: row[key] for key in ("claim_id", "thread_id")}
+    if row["handler_id"] is not None:
+        ticket["signoff"] = {key: row[key] for key in ("handler_id", "signed_off_at")}
+    return ticket
+
+
+@agent_router.get("/work", operation_id="read_pending_agent_work")
+def pending_work() -> dict:
+    """Read reserved claims and the queue run available for recovery."""
+    with store.database() as db:
+        return {"claims": pending_claims(db), "queue": queue_state.progress(db)}
+
+
+@agent_router.get("/claims/{claim_id}/work", operation_id="read_pending_claim_work")
+def pending_claim(claim_id: str) -> list[dict]:
+    """Read an eligible saved thread for one claim."""
+    with store.database() as db:
+        return pending_claims(db, claim_id)
+
+
+@agent_router.post("/claims/{claim_id}/finish", operation_id="finish_claim_review")
+def finish_claim(claim_id: str, outcome: FinishReview) -> dict:
+    """Close a completed claim attempt or record its failure."""
+    with store.database(write=True) as db:
+        table = schema.reviews
+        current = db.execute(
+            select(table.c.thread_id).where(table.c.claim_id == claim_id)
+        ).scalar_one_or_none()
+        if current == outcome.thread_id:
+            finish(db, claim_id, outcome.failed)
+        saved = store.detail(db, claim_id)
+    return delegation_result(claim_id, saved)
+
+
+def delegation_result(claim_id: str, claim: dict) -> dict:
+    status = claim["status"]
+    result = "No decision saved. The claim is waiting for a retry."
+    if outcome := claim["decision"]:
+        result = f"{outcome['outcome']}, ${outcome['payout']:,.2f}."
+    elif status == "needs_handler":
+        result = "Two reviews ended without a decision. Left for a handler."
+    return {"claim_id": claim_id, "status": status, "result": result}
+
+
+@agent_router.post("/claims/{claim_id}/activity", operation_id="write_claim_activity")
+def write_activity(claim_id: str, activity: Activity) -> dict:
+    """Record an observable step from the claim agent."""
+    with store.database(write=True) as db:
+        store.claim_row(db, claim_id)
+        store.event(db, claim_id, activity.message)
+    return {"recorded": True}
+
+
+@agent_router.post("/threads/{thread_id}/model-call", operation_id="reserve_model_call")
+def reserve_model_call(thread_id: str) -> dict:
+    """Reserve one model call against the saved attempt's 30-call budget."""
+    with store.database(write=True) as db:
+        count = db.execute(
+            text("""INSERT INTO model_calls VALUES (:thread_id, 1)
+            ON CONFLICT(thread_id) DO UPDATE SET calls=model_calls.calls+1
+            WHERE model_calls.calls < :limit RETURNING calls"""),
+            {"thread_id": thread_id, "limit": MODEL_CALL_LIMIT},
+        ).scalar_one_or_none()
+        if count is None:
+            raise HTTPException(409, "The review used all 30 model calls.")
+    return {"calls": count}
+
+
+@agent_router.post("/queue/resume", operation_id="resume_saved_queue")
+def resume_queue() -> dict | None:
+    """Make the saved queue run available for continued work."""
+    with store.database(write=True) as db:
+        return queue_state.resume(db)
+
+
+@agent_router.post("/runs/{run_id}/finish", operation_id="finish_queue_review")
+def finish_queue(run_id: str, outcome: FinishQueue) -> dict:
+    """Save the summary and final status of the queue run."""
+    with store.database(write=True) as db:
+        queue_state.finish_run(db, run_id, interrupted=outcome.interrupted)
+        return queue_state.progress(db) or {}
 
 
 @run_router.get("/waiting", operation_id="read_run_candidates")
@@ -141,48 +216,40 @@ def read_remaining(run_id: str) -> dict:
 
 @run_router.post("/work", operation_id="delegate_queue_claim")
 def delegate_claim(run_id: str, work: QueueWork) -> dict:
-    """Run a fresh claim agent for one item on the active to-do list."""
-    claim_id = work.claim_id
+    """Admit one planned claim and reserve its attempt thread."""
     with store.database(write=True) as db:
-        queue_state.admit(db, run_id, claim_id)
-        thread_id = begin(db, claim_id)
-    review(claim_id, thread_id)
-    with store.database() as db:
-        saved = store.detail(db, claim_id)
-    outcome = saved["decision"]
-    result = "No decision saved. The claim is waiting for a retry."
-    if outcome is not None:
-        result = f"{outcome['outcome']}, ${outcome['payout']:,.2f}."
-    elif saved["status"] == "needs_handler":
-        result = "Two reviews ended without a decision. Left for a handler."
-    return {"claim_id": claim_id, "status": saved["status"], "result": result}
+        queue_state.admit(db, run_id, work.claim_id)
+        return {"claim_id": work.claim_id, "thread_id": begin(db, work.claim_id)}
 
 
 @queue_router.get("", operation_id="read_queue_review")
 def read_queue_review() -> dict | None:
     """Read progress for the latest queue review."""
     with store.database() as db:
-        return queue_progress(db)
+        return queue_state.progress(db)
 
 
 @queue_router.post("", operation_id="start_queue_review", status_code=202)
-def start_queue_review(request: Request) -> dict:
+def start_queue_review(tasks: BackgroundTasks) -> dict:
     """Start a background review of all waiting claims."""
-    return start_queue(request, None)
+    return start_queue(tasks, None)
 
 
 @queue_router.post("/capped", operation_id="start_capped_queue_review", status_code=202)
-def start_capped_review(trial: CappedReview, request: Request) -> dict:
+def start_capped_review(trial: CappedReview, tasks: BackgroundTasks) -> dict:
     """Start a background review of up to the requested number of claims."""
-    return start_queue(request, trial.max_claims)
+    return start_queue(tasks, trial.max_claims)
 
 
-def start_queue(request: Request, cap: int | None) -> dict:
+def start_queue(tasks: BackgroundTasks, cap: int | None) -> dict:
     with store.database(write=True) as db:
         if store.has_active_reviews(db):
             raise HTTPException(409, "A review is already running.")
+        if saved := queue_state.resume(db):
+            tasks.add_task(agent_client.notify, "/work")
+            return saved
         run_id, target = queue_state.start(db, cap)
-    request.app.state.workers.submit(review_queue, run_id, target)
+    tasks.add_task(agent_client.notify, "/work")
     return {
         "run_id": run_id,
         "status": "running",
@@ -195,15 +262,16 @@ def start_queue(request: Request, cap: int | None) -> dict:
 
 
 @router.post("/run", operation_id="start_review", status_code=202)
-def start_review(claim_id: str, request: Request) -> dict:
+def start_review(claim_id: str, tasks: BackgroundTasks) -> dict:
     """Start a background review of one waiting claim."""
     with store.database(write=True) as db:
         if store.claim_row(db, claim_id)["status"] != "waiting":
             raise HTTPException(409, "Only waiting claims can start a review.")
-        if queue_running(db):
+        progress = queue_state.progress(db)
+        if progress and progress["status"] == "running":
             raise HTTPException(409, "The queue is already being processed.")
         thread_id = begin(db, claim_id)
-    request.app.state.workers.submit(review, claim_id, thread_id)
+    tasks.add_task(agent_client.notify, f"/claims/{claim_id}/resume")
     return {"thread_id": thread_id}
 
 
@@ -213,10 +281,10 @@ def read_activity(claim_id: str) -> list[dict]:
     with store.database() as db:
         store.claim_row(db, claim_id)
         rows = db.execute(
-            "SELECT id, message, recorded_at FROM activity "
-            "WHERE claim_id=? ORDER BY id",
-            (claim_id,),
-        )
+            text("""SELECT id, message, recorded_at FROM activity
+                WHERE claim_id=:claim_id ORDER BY id"""),
+            {"claim_id": claim_id},
+        ).mappings()
         return [dict(row) for row in rows]
 
 

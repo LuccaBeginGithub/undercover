@@ -10,8 +10,14 @@ export default defineConfig({
   webServer: [
     {
       command: "uv run -m e2e.pilot_server --port 8011",
-      env: { PILOT_TEST_DELAY: "0.4" },
+      env: { UNDERCOVER_AGENT: "http://127.0.0.1:8003" },
       url: apiURL + "/api/health",
+      reuseExistingServer: false,
+    },
+    {
+      command: "uv run -m e2e.pilot_server --agent --port 8003",
+      env: { PILOT_TEST_DELAY: "0.4", UNDERCOVER_API_URL: apiURL },
+      url: "http://127.0.0.1:8003/health",
       reuseExistingServer: false,
     },
     {

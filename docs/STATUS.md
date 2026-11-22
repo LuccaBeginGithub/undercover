@@ -1,10 +1,10 @@
-# UnderCover Agent harness
+# Durable claim reviews
 
-The claims dashboard, FastAPI backend and UnderCover Agent are implemented. The queue agent plans the order, delegates each claim to a fresh claim agent and checks for missed work. SQLite preserves the 25 seeded claims and their decisions, simulated payments, activity and latest run in `undercover.sqlite3` at the repository root. Run one backend process for local development.
+The backend stores claims, work and settlement records through SQLAlchemy Core. The agent runs as a separate service and saves its progress after each step. Start one backend and one agent process for local development.
 
 ## Run locally
 
-Use Python 3.12, uv and Node 26. Run the following from the repository root on macOS or Windows.
+Use Python 3.12, uv and Node 26. Run these commands from the repository root on macOS or Windows.
 
 ```sh
 uv sync
@@ -12,29 +12,31 @@ npm install
 npm run dev
 ```
 
-Open [the claims queue](http://localhost:5173) or the backend's [API documentation](http://127.0.0.1:8000/docs).
+Open [the claims queue](http://localhost:5173) or [the API documentation](http://127.0.0.1:8000/docs).
 
-Set `OPENROUTER_API_KEY` in the root `.env`. The default model for queue and named reviews is `deepseek/deepseek-v4.1-flash-1017` at low reasoning effort. Set `MODEL_NAME` to override it with another OpenRouter model that supports tools. An empty or unset value uses the default. Restart the backend after changing `.env`.
+Set `OPENROUTER_API_KEY` in `.env`. The default model is `deepseek/deepseek-v4.1-flash-1017` at low reasoning effort. Set `MODEL_NAME` to choose another tool-capable OpenRouter model. For Langfuse traces, set `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL`. Each claim attempt uses a session named from its claim ID and thread ID.
+
+Set `DATABASE_URL` to the Supabase **session pooler** URI to use the `undercover` schema for claims and checkpoints. With it unset, both services use `undercover.sqlite3`. Set `UNDERCOVER_DB` to choose a different SQLite file. `UNDERCOVER_AGENT` defaults to `http://127.0.0.1:8002`.
 
 ## Work the queue
 
-- Choose **Process queue** to start all waiting claims. For a trial, set **Trial limit** and choose **Run trial**. The limit counts distinct claims, and a retry uses the same slot. Open one waiting claim and choose **Start review** to run it by itself.
-- Follow the **Run to-do list** on the queue page. The order, state and final summary are visible after refreshing. Follow a claim link to see its decision, calculation and references. **Review activity** lists the numbered wording and manual sections read.
-- A first attempt that ends without a decision returns the claim to **Waiting**. During a queue run the agent can retry it in the same run. After the second failure, use the **Left for a handler** filter to find the claim and read its activity.
-- Approvals above $1,000 remain **Waiting for sign-off**. Open the claim, select a signing handler, and choose **Sign off payment** to record the simulated payment.
-- **Agent instructions** shows the read-only texts for running the queue and working a claim.
+- Use **Process queue** for all waiting claims, **Run trial** for a capped run, or **Start review** on a single claim.
+- Follow the ordered to-do list on the queue page. The claim page shows decisions, calculations, references and review activity.
+- An approval above the configured limit waits for sign-off. Select an eligible handler and click **Sign off payment**. The claim moves to **In progress** and then **Decided** after the agent records payment and its sign-off details.
+- If the agent stops, restart its service. It resumes saved attempts and finishes a stopped queue run using its original cap. An undecided review that fails returns to **Waiting** for a fresh attempt. After two failures the claim is left for a handler.
 
-`POST /api/queue-review` starts all waiting claims. `POST /api/queue-review/capped` takes a required body such as `{"max_claims":5}`. `GET /api/queue-review` returns the latest run, its ordered list and summary.
+The CLI uses the same services as the dashboard. With the stack running, use `uv run -m agent --max-claims 5` for a trial or `uv run -m agent --claim CLM-1001` for a named review. Pending work resumes first.
 
-## Reset or run an isolated trial
+## Reseed and verify
 
-`uv run -m backend.reset` clears the selected local database's review history, decisions and payments and restores the 25 seed claims. The command refuses to reset an active review. For a real-model trial, select a separate database before resetting and starting the app. Use a new filename if you already have a database at the path below.
+Stop development services before running `npm run seed` for your selected database. The seed command restores the 25 course claims and clears product decisions, payments, sign-offs, activity, queue runs and checkpoints. It checks for active review records. Reseed before each fresh real-model trial and cap it at five claims.
+
+To choose a different SQLite file with `DATABASE_URL` unset, run the following before starting the services.
 
 macOS
 
 ```sh
 export UNDERCOVER_DB=undercover-trial.sqlite3
-uv run -m backend.reset
 npm run dev
 ```
 
@@ -42,16 +44,19 @@ Windows PowerShell
 
 ```powershell
 $env:UNDERCOVER_DB = "undercover-trial.sqlite3"
-uv run -m backend.reset
 npm run dev
 ```
 
-Use the default model and select **Run trial** with a limit of **5**. The other 20 claims should stay **Waiting**.
+`npm run check` runs lint, formatting, type checks, unit tests, coverage and Playwright. Tests use scripted models, temporary SQLite databases and independent services. The test agent listens on port 8003.
 
-The live trial on a freshly seeded database completed all five selected claims on their first attempt. The agent approved four and declined one. Two approvals, for $3,750.00 and $2,240.00, awaited sign-off. All five claims had policy wording and manual sections in their review activity. The other 20 stayed **Waiting** with no review activity.
+## Verification results
 
-## Verify
+The full check passed on macOS with Python 3.12.12 and Node 22.22.2. The Python, dashboard and Playwright suites used SQLite and scripted models. The dev scripts use cross-platform commands. Windows execution remains unverified.
 
-`npm run check` runs lint, formatting, type checks, unit tests, coverage and Playwright browser tests. Automated tests use scripted models and temporary SQLite databases. Playwright starts its own backend on port 8011 and dashboard on port 5181. The local commands use cross-platform entry points. Windows execution remains unverified.
+The Supabase trial processed five distinct claims on the default model and left 20 waiting. All five claims were approved. Three claims retried after provider or transport errors and completed on their second attempt. Stopping the agent during CLM-1001 and restarting the stack preserved its thread and first attempt, with one decision and one payment. The original queue run finished. Two Supabase MCP samples during the run showed eight connections for the `postgres` user.
 
-The full check passed on macOS with Python 3.12.12 and Node 22.22.2. It ran 36 Python tests, 5 dashboard tests and 7 browser tests. Python coverage was 98.53% and dashboard statement coverage was 95.27%.
+Playwright signed off CLM-1008 and CLM-1003. Both recorded one simulated payment with the selected handler and sign-off time. The Langfuse API returned separate traces from before and after sign-off in the same CLM-1008 session.
+
+The five-second dashboard target is open. CLM-1003 took 11.68 seconds from click to visible payment in the real-model trial. After changing the database reads and dashboard polling, a temporary $2,240 hosted claim took 10.10 seconds from the browser click to displaying the payment, handler and sign-off time. Its stored sign-off and payment timestamps were 5.07 seconds apart. This follow-up exercised the running agent and its Postgres interrupt with a scripted decision.
+
+On November 22, `npm run check` passed all 51 Python tests, five dashboard tests and seven Playwright tests with service credentials disabled.

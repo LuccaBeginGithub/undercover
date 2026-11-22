@@ -12,7 +12,7 @@ def main() -> None:
         description="Clear the pilot database and reload the seed claims."
     )
     parser.parse_args()
-    load_dotenv(override=True)
+    load_dotenv()
     try:
         store.initialize(reset=True)
     except store.ResetBlocked as exc:

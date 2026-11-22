@@ -108,33 +108,42 @@ class PilotModel(BaseChatModel):
             )
             name, args = (
                 "record_decision",
-                dict(
-                    outcome=outcome,
-                    payout=payout,
-                    reason=reason,
-                    section=section,
-                    basis={"manual_sections": [10], "calculation": reason},
-                ),
-            )
-        elif (
-            step.name == "record_decision"
-            and json.loads(step.content)["status"] == "in_progress"
-        ):
-            name, args = (
-                "pay_claim",
-                {"amount": json.loads(step.content)["decision"]["payout"]},
+                {"decision": {
+                    "outcome": outcome, "payout": payout, "reason": reason, "section": section,
+                    "basis": {"manual_sections": [10], "calculation": reason},
+                }},
             )
         else:
             return None, {}
         return name, args
 
 
+def delay_signed_off_claims() -> None:
+    run = agent.run
+
+    def delayed(claim_id, thread_id, **kwargs):
+        with agent.backend() as client:
+            claim = client.get(f"/api/claims/{claim_id}").json()
+        if claim.get("signoff"):
+            time.sleep(1.5)
+        return run(claim_id, thread_id, **kwargs)
+
+    agent.run = delayed
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8011)
-    port = parser.parse_args().port
+    parser.add_argument("--agent", action="store_true")
+    options = parser.parse_args()
     with TemporaryDirectory() as directory:
+        os.environ.pop("DATABASE_URL", None)
+        os.environ.pop("LANGFUSE_PUBLIC_KEY", None)
+        os.environ.pop("LANGFUSE_SECRET_KEY", None)
         os.environ["UNDERCOVER_DB"] = str(Path(directory) / "test.db")
-        os.environ["UNDERCOVER_API_URL"] = f"http://127.0.0.1:{port}"
-        agent.model = PilotModel
-        uvicorn.run("backend.main:app", host="127.0.0.1", port=port)
+        if options.agent:
+            agent.model = PilotModel
+            delay_signed_off_claims()
+            uvicorn.run("agent.service:app", host="127.0.0.1", port=options.port)
+        else:
+            uvicorn.run("backend.main:app", host="127.0.0.1", port=options.port)

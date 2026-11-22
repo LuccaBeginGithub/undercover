@@ -100,8 +100,14 @@ function serve() {
       claim = {
         ...claim,
         status: "decided",
-        payment: { handler_id: "H1", amount: 1010, paid_at: "2026-05-03" },
+        payment: {
+          handler_id: "H1",
+          amount: 1010,
+          paid_at: "2026-05-03",
+          signed_off_at: "2026-05-03 11:00:00.123456+00",
+        },
       };
+      body = claim;
     } else if (url.endsWith("/activity"))
       body = [
         {
@@ -161,6 +167,9 @@ it("reads evidence, starts review and signs off a saved approval", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Sign off payment" }));
   expect(
     await screen.findByText("Simulated payment recorded · Alex"),
+  ).toBeDefined();
+  expect(
+    screen.getByText("Signed off May 3, 2026, 11:00:00 AM UTC"),
   ).toBeDefined();
   expect(screen.getByText("Read the policy wording.")).toBeDefined();
 });

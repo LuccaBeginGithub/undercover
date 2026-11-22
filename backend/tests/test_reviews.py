@@ -5,17 +5,18 @@ import pytest
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
-from backend import reviews, settlement, store
+from agent import main
+from backend import settlement, store
 from backend.main import app
 
 BASE = "/api/claims/CLM-1001"
 
 
-def test_live_run(tmp_path, monkeypatch):
+def test_live_run(tmp_path, monkeypatch, connected_agent):
     monkeypatch.setenv("UNDERCOVER_DB", str(tmp_path / "reviews.db"))
     started, release = Event(), Event()
 
-    def paused(claim_id, thread_id, on_step):
+    def paused(claim_id, thread_id, on_step, **_):
         on_step("Read the policy wording.")
         started.set()
         assert release.wait(5)
@@ -29,8 +30,8 @@ def test_live_run(tmp_path, monkeypatch):
             ),
         )
 
-    monkeypatch.setattr(reviews.agent, "run", paused)
-    with TestClient(app) as client:
+    monkeypatch.setattr(main, "run", paused)
+    with TestClient(app) as client, connected_agent(client):
         result = client.post(BASE + "/run")
         assert result.status_code == 202
         assert result.json()["thread_id"]
@@ -52,10 +53,10 @@ def test_live_run(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("payout", [None, 900, 1000, 1100])
-def test_failed_run(tmp_path, monkeypatch, payout):
+def test_failed_run(tmp_path, monkeypatch, connected_agent, payout):
     monkeypatch.setenv("UNDERCOVER_DB", str(tmp_path / "reviews.db"))
 
-    def fail(claim_id, thread_id, on_step):
+    def fail(claim_id, thread_id, on_step, **_):
         if payout:
             settlement.record_decision(
                 claim_id,
@@ -72,17 +73,24 @@ def test_failed_run(tmp_path, monkeypatch, payout):
                 )
         raise RuntimeError("provider unavailable")
 
-    monkeypatch.setattr(reviews.agent, "run", fail)
-    with TestClient(app) as client:
+    monkeypatch.setattr(main, "run", fail)
+    with TestClient(app) as client, connected_agent(client):
         assert client.post(BASE + "/run").status_code == 202
     claim = client.get(BASE).json()
-    assert "Review failed" in str(client.get(BASE + "/activity").json())
+    activity = client.get(BASE + "/activity").json()
+    assert any(
+        "Review failed" in step["message"] or "Payment is pending" in step["message"]
+        for step in activity
+    )
     if payout is None:
         assert claim["status"] == "waiting"
-        with TestClient(app) as client:
+        with TestClient(app) as client, connected_agent(client):
             assert client.post(BASE + "/run").status_code == 202
         assert client.get(BASE).json()["status"] == "needs_handler"
-    elif payout <= 1000:
+    elif payout == 900:
+        assert claim["status"] == "in_progress"
+        assert claim["payment"] is None
+    elif payout == 1000:
         assert claim["payment"]["amount"] == payout
         activity = client.get(BASE + "/activity").json()
         assert sum(s["message"] == "Simulated payment recorded." for s in activity) == 1
@@ -95,13 +103,14 @@ def test_interrupted_run(tmp_path, monkeypatch):
     monkeypatch.setenv("UNDERCOVER_DB", str(tmp_path / "reviews.db"))
     store.initialize()
     with store.database(write=True) as db:
-        db.execute("INSERT INTO reviews VALUES ('CLM-1001', 'interrupted')")
-        db.execute("INSERT INTO queue_review VALUES (1, 'running', 25, 0, 0)")
+        db.exec_driver_sql("INSERT INTO reviews VALUES ('CLM-1001', 'interrupted')")
+        db.exec_driver_sql("INSERT INTO queue_review VALUES (1, 'running', 25, 0, 0)")
         settlement.set_status(db, "CLM-1001", "in_progress")
     with TestClient(app) as client:
-        assert client.get(BASE).json()["status"] == "waiting"
-        assert "interrupted" in str(client.get(BASE + "/activity").json())
-        assert client.get("/api/queue-review").json()["status"] == "interrupted"
+        assert client.get(BASE).json()["status"] == "in_progress"
+        assert client.get("/api/agent/work").json()["claims"] == [
+            {"claim_id": "CLM-1001", "thread_id": "interrupted"},
+        ]
 
 
 def test_contract():

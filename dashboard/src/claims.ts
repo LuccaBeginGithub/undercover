@@ -80,6 +80,7 @@ export interface Claim extends Omit<
     amount: number;
     handler_id: string | null;
     paid_at: string;
+    signed_off_at?: string | null;
   } | null;
 }
 export interface Step {

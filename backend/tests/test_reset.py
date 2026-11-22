@@ -15,8 +15,12 @@ def test_reset_reseeds_claims(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["reset"])
     with TestClient(app) as client:
         with store.database(write=True) as db:
-            db.execute("UPDATE claims SET status='in_progress' WHERE id='CLM-1001'")
-            db.execute("INSERT INTO queue_review VALUES (1, 'finished', 1, 1, 0)")
+            db.exec_driver_sql(
+                "UPDATE claims SET status='in_progress' WHERE id='CLM-1001'"
+            )
+            db.exec_driver_sql(
+                "INSERT INTO queue_review VALUES (1, 'finished', 1, 1, 0)"
+            )
         decision = client.post(
             CLAIM + "/decision",
             json={
@@ -64,11 +68,11 @@ def test_reset_refuses_active_review(tmp_path, monkeypatch, capsys, active_revie
     monkeypatch.setattr(sys, "argv", ["reset"])
     store.initialize()
     with store.database(write=True) as db:
-        db.execute(active_review)
+        db.exec_driver_sql(active_review)
         store.event(db, "CLM-1001", "Review started.")
     with pytest.raises(SystemExit) as exited:
         reset.main()
     assert exited.value.code == 1
     assert "A review is active" in capsys.readouterr().err
     with store.database() as db:
-        assert db.execute("SELECT COUNT(*) FROM activity").fetchone()[0] == 1
+        assert db.exec_driver_sql("SELECT COUNT(*) FROM activity").scalar_one() == 1

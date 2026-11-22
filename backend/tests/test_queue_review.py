@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
+from agent import main
 from backend import queue_state, reviews, settlement, store
 from backend.main import app
 
@@ -62,15 +63,13 @@ def setup_model(monkeypatch, client, messages):
         return httpx.Response(response.status_code, content=response.content)
 
     monkeypatch.setattr(
-        reviews.agent,
+        main,
         "backend",
         lambda: httpx.Client(
             base_url="http://testserver", transport=httpx.MockTransport(proxy)
         ),
     )
-    monkeypatch.setattr(
-        reviews.agent, "model", lambda: QueueModel(messages=iter(messages))
-    )
+    monkeypatch.setattr(main, "model", lambda: QueueModel(messages=iter(messages)))
 
 
 def save_decision(claim_id, payout):
@@ -85,12 +84,12 @@ def save_decision(claim_id, payout):
     )
 
 
-def test_review_waiting_queue(tmp_path, monkeypatch):
+def test_review_waiting_queue(tmp_path, monkeypatch, connected_agent):
     monkeypatch.setenv("UNDERCOVER_DB", str(tmp_path / "queue.db"))
     started, release = Event(), Event()
     visited = []
 
-    def scripted(claim_id, thread_id, on_step):
+    def scripted(claim_id, thread_id, on_step, **_):
         visited.append(claim_id)
         if claim_id == FIRST:
             started.set()
@@ -99,8 +98,8 @@ def test_review_waiting_queue(tmp_path, monkeypatch):
             raise RuntimeError("provider unavailable for this review")
         save_decision(claim_id, 0)
 
-    monkeypatch.setattr(reviews.agent, "run", scripted)
-    with TestClient(app) as client:
+    monkeypatch.setattr(main, "run", scripted)
+    with TestClient(app) as client, connected_agent(client):
         assert client.get(QUEUE).json() is None
         for claim_id, payout in [("CLM-1001", 0), ("CLM-1002", 1100)]:
             with store.database(write=True) as db:
@@ -146,21 +145,18 @@ def test_review_waiting_queue(tmp_path, monkeypatch):
     assert client.get("/api/claims/CLM-1001").json()["decision"]["outcome"] == "refer"
 
 
-def test_queue_retry_and_empty(tmp_path, monkeypatch):
+def test_queue_retry_and_empty(tmp_path, monkeypatch, connected_agent):
     monkeypatch.setenv("UNDERCOVER_DB", str(tmp_path / "queue.db"))
     visited = []
 
-    def scripted(claim_id, thread_id, on_step):
+    def scripted(claim_id, thread_id, on_step, **_):
         visited.append(claim_id)
         save_decision(claim_id, 0)
 
-    monkeypatch.setattr(reviews.agent, "run", scripted)
+    monkeypatch.setattr(main, "run", scripted)
     with TestClient(app), store.database(write=True) as db:
-        db.execute("UPDATE claims SET status='decided' WHERE id <> ?", (RETRY,))
-        db.execute("INSERT INTO queue_review VALUES (1, 'running', 25, 24, 0)")
-        reviews.begin(db, RETRY)
-    with TestClient(app) as client:
-        assert client.get(QUEUE).json()["status"] == "interrupted"
+        db.exec_driver_sql("UPDATE claims SET status='decided' WHERE id <> ?", (RETRY,))
+    with TestClient(app) as client, connected_agent(client):
         queue_model(monkeypatch, client, [RETRY])
         assert client.post(QUEUE).json()["total"] == 1
     assert visited == [RETRY]
@@ -168,19 +164,19 @@ def test_queue_retry_and_empty(tmp_path, monkeypatch):
         assert client.post(QUEUE).status_code == 409
 
 
-def test_capped_queue_plan(tmp_path, monkeypatch):
+def test_capped_queue_plan(tmp_path, monkeypatch, connected_agent):
     monkeypatch.setenv("UNDERCOVER_DB", str(tmp_path / "capped.db"))
     started, release = Event(), Event()
     visited = []
 
-    def scripted(claim_id, thread_id, on_step):
+    def scripted(claim_id, thread_id, on_step, **_):
         visited.append((claim_id, thread_id))
         started.set()
         assert release.wait(5)
         save_decision(claim_id, 0)
 
-    monkeypatch.setattr(reviews.agent, "run", scripted)
-    with TestClient(app) as client:
+    monkeypatch.setattr(main, "run", scripted)
+    with TestClient(app) as client, connected_agent(client):
         for body in ({}, {"max_claims": 0}, {"max_claims": 1.5}, {"max_claims": "5"}):
             assert client.post(QUEUE + "/capped", json=body).status_code == 422
         chosen = [f"CLM-{number}" for number in range(1025, 1020, -1)]
@@ -246,17 +242,17 @@ def test_plan_admission_and_reset(tmp_path, monkeypatch):
     store.initialize(reset=True)
     with store.database() as db:
         assert queue_state.progress(db) is None
-        assert not db.execute("SELECT 1 FROM queue_items").fetchone()
+        assert not db.exec_driver_sql("SELECT 1 FROM queue_items").fetchone()
 
 
-def test_queue_recovers_failed_claims(tmp_path, monkeypatch):
+def test_queue_recovers_failed_claims(tmp_path, monkeypatch, connected_agent):
     monkeypatch.setenv("UNDERCOVER_DB", str(tmp_path / "recovery.db"))
     flaky, broken, later = "CLM-1001", "CLM-1002", "CLM-1003"
     attempts = []
     failed_once = Event()
     retry = Event()
 
-    def scripted(claim_id, thread_id, on_step):
+    def scripted(claim_id, thread_id, on_step, **_):
         if claim_id == later:
             failed_once.set()
             assert retry.wait(5)
@@ -266,8 +262,8 @@ def test_queue_recovers_failed_claims(tmp_path, monkeypatch):
             raise httpx.ReadTimeout("provider timeout")
         save_decision(claim_id, "1000.01" if claim_id == later else 0)
 
-    monkeypatch.setattr(reviews.agent, "run", scripted)
-    with TestClient(app) as client:
+    monkeypatch.setattr(main, "run", scripted)
+    with TestClient(app) as client, connected_agent(client):
         queue_model(monkeypatch, client, [flaky, broken, later, flaky, broken])
         try:
             assert (
@@ -311,15 +307,15 @@ def test_queue_recovers_failed_claims(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("continues", [True, False])
-def test_queue_checks_missed_work(tmp_path, monkeypatch, continues):
+def test_queue_checks_missed_work(tmp_path, monkeypatch, connected_agent, continues):
     monkeypatch.setenv("UNDERCOVER_DB", str(tmp_path / "missed.db"))
     visited = []
 
-    def scripted(claim_id, thread_id, on_step):
+    def scripted(claim_id, thread_id, on_step, **_):
         visited.append(claim_id)
         save_decision(claim_id, 0)
 
-    monkeypatch.setattr(reviews.agent, "run", scripted)
+    monkeypatch.setattr(main, "run", scripted)
     messages = [
         call("list_waiting", {}),
         call("write_todos", {"claim_ids": [FIRST, RETRY]}),
@@ -332,7 +328,7 @@ def test_queue_checks_missed_work(tmp_path, monkeypatch, continues):
             call("check_remaining", {}),
         ]
     messages += [AIMessage(content="Done.")]
-    with TestClient(app) as client:
+    with TestClient(app) as client, connected_agent(client):
         setup_model(monkeypatch, client, messages)
         assert client.post(QUEUE + "/capped", json={"max_claims": 2}).status_code == 202
     progress = client.get(QUEUE).json()
@@ -354,6 +350,6 @@ def test_harness_run_retains_todo_after_restart(tmp_path, monkeypatch):
     with TestClient(app) as client:
         progress = client.get(QUEUE).json()
         assert progress["run_id"] == run_id
-        assert progress["status"] == "interrupted"
-        assert [item["state"] for item in progress["items"]] == ["todo", "todo"]
-        assert client.get(f"/api/claims/{FIRST}").json()["status"] == "waiting"
+        assert progress["status"] == "running"
+        assert [item["state"] for item in progress["items"]] == ["in_progress", "todo"]
+        assert client.get(f"/api/claims/{FIRST}").json()["status"] == "in_progress"

@@ -4,6 +4,6 @@ Read the applicable benefit and check trip dates, plan conditions, the filing de
 
 Use the relevant interpretation notes. A wild-animal incident can be accidental loss or damage. Check the type of animal and the acceptable independent evidence in the manual. For a covered Trip Delay with unreceipted meals, use the manual's $35 per traveler per 24 hours or part thereof. Apply the plan limit and require receipts for other expenses.
 
-Apply each item's eligible limit, subtract recoveries and the applicable deductible, then apply the benefit cap. Use US dollars rounded to cents. Record one decision with the applicable wording citation, the numbers of the manual sections relied on, and the calculation or basis for a zero payout. Give a two- or three-sentence reason in plain English. Record zero for declines and referrals.
+For approvals, use calculate_payout with covered items and recoveries. Use its payout and calculation in your decision. Use US dollars rounded to cents. Record one decision with the applicable wording citation, the numbers of the manual sections relied on, and the calculation or basis for a zero payout. Give a two- or three-sentence reason in plain English. Record zero for declines and referrals.
 
-For an approval, request the exact approved payment unless it is waiting for handler sign-off. Leave approvals over $1,000 for sign-off. Once a decision is saved, it is final for this review.
+For an approval, submit the decision with the amount returned by calculate_payout. The system handles sign-off and payment after recording your decision. A saved decision is final.

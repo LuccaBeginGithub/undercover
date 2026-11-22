@@ -44,7 +44,7 @@ def test_seed_and_restart(tmp_path, monkeypatch):
         assert "policy wording" in client.get("/api/instructions").json()
         assert len(client.get("/api/handlers").json()) == 3
     with store.database(write=True) as db:
-        db.execute("UPDATE claims SET status='decided' WHERE id='CLM-1001'")
+        db.exec_driver_sql("UPDATE claims SET status='decided' WHERE id='CLM-1001'")
     with TestClient(app) as client:
         assert client.get("/api/claims/CLM-1001").json()["status"] == "decided"
         assert len(client.get("/api/claims").json()) == 25
