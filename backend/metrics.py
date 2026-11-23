@@ -1,0 +1,117 @@
+"""Persist work segments and the model usage reported during each segment."""
+
+from datetime import datetime
+from decimal import Decimal
+from typing import Annotated
+from uuid import uuid4
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import Connection, select, text
+
+from backend import schema, store
+
+router = APIRouter(prefix="/api/agent/work-slices")
+TokenCount = Annotated[int, Field(ge=0)]
+
+
+class Usage(BaseModel):
+    input_tokens: TokenCount | None
+    output_tokens: TokenCount | None
+    total_tokens: TokenCount | None
+    cost: Annotated[Decimal, Field(ge=0)] | None
+
+
+def start(db: Connection, claim_id: str, thread_id: str, run_id: str | None) -> str:
+    work_id = str(uuid4())
+    now = store.utc_now()
+    db.execute(
+        schema.work_slices.insert().values(
+            id=work_id,
+            claim_id=claim_id,
+            thread_id=thread_id,
+            run_id=run_id,
+            started_at=now,
+            last_seen_at=now,
+        )
+    )
+    return work_id
+
+
+@router.put("/{work_id}/calls/{number}", operation_id="record_model_usage")
+def record_usage(work_id: str, number: int, usage: Usage) -> dict:
+    """Record usage reported for one reserved model call."""
+    work = schema.work_slices
+    with store.database(write=True, serialized=False) as db:
+        thread = db.scalar(select(work.c.thread_id).where(work.c.id == work_id))
+        if thread is None:
+            raise HTTPException(404, "Work segment not found.")
+        db.execute(
+            text("""INSERT INTO claim_model_usage
+            VALUES (:thread, :number, :work, :input, :output, :total, :cost)
+            ON CONFLICT (thread_id, call_number) DO NOTHING"""),
+            dict(
+                thread=thread,
+                number=number,
+                work=work_id,
+                input=usage.input_tokens,
+                output=usage.output_tokens,
+                total=usage.total_tokens,
+                cost=str(usage.cost) if usage.cost is not None else None,
+            ),
+        )
+        db.execute(
+            work.update()
+            .where(work.c.id == work_id)
+            .values(last_seen_at=store.utc_now())
+        )
+    return {"recorded": True}
+
+
+@router.post("/{work_id}/finish", operation_id="finish_work_slice")
+def finish(work_id: str) -> dict:
+    """Close a work segment before waiting for sign-off or retry."""
+    work = schema.work_slices
+    with store.database(write=True, serialized=False) as db:
+        db.execute(
+            work.update()
+            .where(work.c.id == work_id, work.c.finished_at.is_(None))
+            .values(finished_at=store.utc_now())
+        )
+    return {"recorded": True}
+
+
+def seconds_between(start: str, end: str) -> float:
+    return (datetime.fromisoformat(end) - datetime.fromisoformat(start)).total_seconds()
+
+
+def summarize(db: Connection, run_id: str) -> dict[str, dict]:
+    work, usage = schema.work_slices, schema.model_usage
+    totals: dict[str, dict] = {}
+    for segment in db.execute(select(work).where(work.c.run_id == run_id)).mappings():
+        item = totals.setdefault(
+            segment["claim_id"],
+            {
+                "seconds": 0.0,
+                "cost": Decimal(0),
+                "started_at": segment["started_at"],
+                "missing_usage": 0,
+            },
+        )
+        item["seconds"] += seconds_between(
+            segment["started_at"], segment["finished_at"] or segment["last_seen_at"]
+        )
+        item["started_at"] = min(item["started_at"], segment["started_at"])
+    calls = db.execute(
+        select(work.c.claim_id, usage.c.cost)
+        .join(usage, usage.c.work_id == work.c.id)
+        .where(work.c.run_id == run_id)
+    )
+    for claim_id, cost in calls:
+        if cost is None:
+            totals[claim_id]["missing_usage"] += 1
+        else:
+            totals[claim_id]["cost"] += Decimal(cost)
+    for item in totals.values():
+        item["cost"] = float(item["cost"])
+    return totals

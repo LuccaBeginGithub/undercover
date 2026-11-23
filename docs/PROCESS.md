@@ -29,6 +29,10 @@ When asked to implement the plan, as in "Please implement the plan for the pilot
 
 When the last phase is done, run `npm run check` and report the results.
 
+## Live swarm checks
+
+Reseed Supabase once for the prescribed live suite. Start at three agents, stop during a dispatch, restart, and dispatch at 25. Then run the full evaluation set at 25 and the five tiny held-out claims at five. Record resume, payout timing, connection counts, scores and trace tags in `docs/STATUS.md`.
+
 ## Rules
 
 - Add tests with each change. Use SQLite and stub models. Load `.env` for development commands and keep test processes isolated from service credentials.

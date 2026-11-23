@@ -17,4 +17,10 @@
 - The service receives work and resumes saved reviews.
 - The graph's nodes coordinate model calls, tool calls, settlement and sign-off.
 - Tools expose claim evidence and calculations through the backend. The backend owns decisions, payments and sign-off rules.
-- Instructions tell the model how to work a claim or queue and are served read-only through the API.
+- Instructions tell the model how to work a claim and are served read-only through the API.
+- The dispatcher chooses work in code and calls one harness entry point for each claim and run. Each claim keeps its own thread.
+
+## Dispatch and evaluation
+
+- Keep model accounting and checkpoint recovery in the claim harness. Record the model's usage and cost with the work segment where they occurred.
+- Keep evaluation answer keys in the backend scorer. The claim agent receives the copied evidence through the same claim tools it uses during a dispatch.

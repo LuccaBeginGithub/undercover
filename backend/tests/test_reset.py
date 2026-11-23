@@ -18,9 +18,7 @@ def test_reset_reseeds_claims(tmp_path, monkeypatch, capsys):
             db.exec_driver_sql(
                 "UPDATE claims SET status='in_progress' WHERE id='CLM-1001'"
             )
-            db.exec_driver_sql(
-                "INSERT INTO queue_review VALUES (1, 'finished', 1, 1, 0)"
-            )
+            db.exec_driver_sql("CREATE TABLE queue_items (claim_id TEXT)")
         decision = client.post(
             CLAIM + "/decision",
             json={
@@ -52,13 +50,21 @@ def test_reset_reseeds_claims(tmp_path, monkeypatch, capsys):
         claim = client.get(CLAIM).json()
         assert claim["payment"] is None
         assert claim["policy"]["policy_id"] == "POL-2001"
-        assert client.get("/api/queue-review").json() is None
+        assert client.get("/api/evaluations").json() == []
+        with store.database() as db:
+            assert (
+                db.exec_driver_sql(
+                    "SELECT 1 FROM sqlite_master WHERE name='queue_items'"
+                ).first()
+                is None
+            )
 
 
 @pytest.mark.parametrize(
     "active_review",
     [
-        "INSERT INTO queue_review VALUES (1, 'running', 25, 0, 0)",
+        """INSERT INTO swarm_runs
+        VALUES ('run', 'queue', 0, 3, 'stub', 'low', 'running', '2026-01-01', NULL)""",
         "INSERT INTO reviews VALUES ('CLM-1001', 'active')",
     ],
 )
@@ -69,6 +75,7 @@ def test_reset_refuses_active_review(tmp_path, monkeypatch, capsys, active_revie
     store.initialize()
     with store.database(write=True) as db:
         db.exec_driver_sql(active_review)
+        db.exec_driver_sql("UPDATE claims SET status='in_progress' WHERE id='CLM-1001'")
         store.event(db, "CLM-1001", "Review started.")
     with pytest.raises(SystemExit) as exited:
         reset.main()

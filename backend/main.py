@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from starlette.concurrency import run_in_threadpool
 
-from backend import payout_api, references, reviews, settlement, store
+from backend import metrics, payout_api, references, reviews, runs, settlement, store
 
 
 @asynccontextmanager
@@ -23,7 +23,9 @@ app.include_router(settlement.router)
 app.include_router(payout_api.router)
 app.include_router(reviews.router)
 app.include_router(reviews.agent_router)
-app.include_router(reviews.queue_router)
+app.include_router(runs.router)
+app.include_router(runs.agent_router)
+app.include_router(metrics.router)
 app.include_router(references.router)
 
 
@@ -58,12 +60,6 @@ def read_wording() -> str:
 def read_instructions() -> str:
     """Read the claim agent's instructions."""
     return Path(__file__).with_name("instructions.md").read_text(encoding="utf-8")
-
-
-@app.get("/api/instructions/queue", operation_id="read_queue_instructions")
-def read_queue_instructions() -> str:
-    """Read the queue agent's instructions."""
-    return Path(__file__).with_name("queue_instructions.md").read_text(encoding="utf-8")
 
 
 @app.get("/api/handlers", operation_id="list_handlers")

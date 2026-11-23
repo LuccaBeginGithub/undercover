@@ -27,6 +27,7 @@ export interface Claim extends Omit<
   QueueRow,
   "customer_name" | "decision_outcome" | "payout"
 > {
+  evaluation_copy: boolean;
   summary: string;
   story: string;
   incident_date: string;

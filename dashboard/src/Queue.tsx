@@ -10,53 +10,44 @@ import {
   type Status,
 } from "./claims";
 import { Badge, Notice } from "./Shared";
-import { QueueRun, type QueueReview } from "./QueueRun";
+import { QueueRun } from "./QueueRun";
+import { maxConcurrency, startRun, validConcurrency, type Run } from "./runs";
 
 async function loadQueue() {
-  const [claims, review] = await Promise.all([
+  const [claims, run] = await Promise.all([
     api<QueueRow[]>("claims"),
-    api<QueueReview | null>("queue-review"),
+    api<Run | null>("dispatches/latest"),
   ]);
-  return { claims, review };
+  return { claims, run };
 }
 
 function QueueHeader({
   data,
   refresh,
-  onStarted,
 }: {
   readonly data: Awaited<ReturnType<typeof loadQueue>> | undefined;
   readonly refresh: () => void;
-  readonly onStarted: (review: QueueReview) => void;
 }) {
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState("");
-  const [trialLimit, setTrialLimit] = useState("5");
+  const [concurrency, setConcurrency] = useState("3");
   const claims = data?.claims ?? [];
-  const review = data?.review;
-  const running = review?.status === "running";
+  const running = data?.run?.status === "running";
+  const available = claims.some(
+    (row) => row.status === "waiting" || row.status === "in_progress",
+  );
+  const count = Number(concurrency);
   const canStart =
-    !starting &&
-    !running &&
-    !claims.some((row) => row.status === "in_progress") &&
-    claims.some((row) => row.status === "waiting");
-  const limit = Number(trialLimit);
-  const validLimit = Number.isSafeInteger(limit) && limit > 0;
-  async function processQueue(cap?: number) {
+    !starting && !running && available && validConcurrency(count);
+
+  async function dispatch() {
     setStarting(true);
     setStartError("");
     try {
-      const review = await (cap === undefined
-        ? api<QueueReview>("queue-review", { method: "POST" })
-        : api<QueueReview>("queue-review/capped", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ max_claims: cap }),
-          }));
-      onStarted(review);
-    } catch (e) {
+      await startRun("dispatches", { concurrency: count });
+    } catch (error) {
       setStartError(
-        e instanceof Error ? e.message : "Unable to start the queue.",
+        error instanceof Error ? error.message : "Unable to start dispatch.",
       );
     } finally {
       refresh();
@@ -69,47 +60,31 @@ function QueueHeader({
       <header className="page-title">
         <h1>Claims queue</h1>
         {data && (
-          <div className="queue-actions">
+          <form
+            className="queue-actions"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (canStart) void dispatch();
+            }}
+          >
             <span className="counter">{claims.length} claims</span>
-            <button
-              type="button"
-              className="primary"
-              disabled={!canStart}
-              onClick={() => {
-                void processQueue();
+            <label htmlFor="dispatch-concurrency">Claim agents</label>
+            <input
+              id="dispatch-concurrency"
+              type="number"
+              min="1"
+              max={maxConcurrency}
+              required
+              value={concurrency}
+              disabled={starting || running}
+              onChange={(event) => {
+                setConcurrency(event.target.value);
               }}
-            >
-              {starting || running ? "Processing queue…" : "Process queue"}
+            />
+            <button type="submit" className="primary" disabled={!canStart}>
+              {starting || running ? "Dispatch running…" : "Start dispatch"}
             </button>
-            <form
-              className="trial-actions"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (canStart && validLimit) void processQueue(limit);
-              }}
-            >
-              <label htmlFor="trial-limit">Trial limit</label>
-              <input
-                id="trial-limit"
-                type="number"
-                min="1"
-                step="1"
-                required
-                value={trialLimit}
-                disabled={!canStart}
-                onChange={(event) => {
-                  setTrialLimit(event.target.value);
-                }}
-              />
-              <button
-                type="submit"
-                className="secondary"
-                disabled={!canStart || !validLimit}
-              >
-                Run trial
-              </button>
-            </form>
-          </div>
+          </form>
         )}
       </header>
       {startError && <Notice message={startError} />}
@@ -118,19 +93,13 @@ function QueueHeader({
 }
 
 export function Queue() {
-  const { data, error, refresh, setData } = useResource(loadQueue, 2000);
+  const { data, error, refresh } = useResource(loadQueue, 2000);
   const [filter, setFilter] = useState<Status | null>(null);
   const claims = data?.claims ?? [];
   const rows = claims.filter((row) => !filter || row.status === filter);
   return (
     <>
-      <QueueHeader
-        data={data}
-        refresh={refresh}
-        onStarted={(review) => {
-          setData((current) => current && { ...current, review });
-        }}
-      />
+      <QueueHeader data={data} refresh={refresh} />
       {error && <Notice message={error} retry={refresh} />}
       {!data && !error && <p role="status">Loading queue…</p>}
       {data && (
@@ -156,7 +125,7 @@ export function Queue() {
               </button>
             ))}
           </div>
-          {data.review && <QueueRun review={data.review} />}
+          {data.run && <QueueRun run={data.run} />}
           <section className="panel queue">
             <div className="section-head">
               <h2>{filter ? statuses[filter] + " claims" : "All claims"}</h2>

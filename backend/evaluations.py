@@ -1,0 +1,147 @@
+"""Seed labelled datasets, create review copies and score saved decisions."""
+
+import json
+from decimal import Decimal
+from pathlib import Path
+from uuid import uuid4
+
+from fastapi import HTTPException
+from sqlalchemy import Connection, select, text
+
+from backend import schema
+
+PAYOUT_TOLERANCE_CENTS = 100
+
+SETS = {
+    "evaluation": ("claims.json", "decisions.json"),
+    "held_out": ("evals/held_out_claims.json", "held_out_decisions.json"),
+}
+
+
+def seed(db: Connection, directory: Path) -> None:
+    if not (directory / "evals").is_dir():
+        return
+    policies = {row["policy_id"]: row for row in read(directory / "policies.json")}
+    customers = {row["customer_id"]: row for row in read(directory / "customers.json")}
+    plans = {row["plan"]: row for row in read(directory / "plans.json")["plans"]}
+    for dataset, (claims_path, labels_path) in SETS.items():
+        sources = []
+        for row in read(directory / claims_path):
+            policy = policies[row["policy_id"]]
+            row.pop("status", None)
+            evidence = dict(
+                row,
+                policy=policy,
+                plan=plans[policy["plan"]],
+                customer=customers[row["customer_id"]],
+            )
+            sources.append(
+                dict(
+                    claim_id=row["claim_id"],
+                    dataset=dataset,
+                    evidence=json.dumps(evidence),
+                )
+            )
+        labels = read(directory / "evals" / labels_path)
+        db.execute(schema.evaluation_sources.insert(), sources)
+        db.execute(
+            schema.answer_keys.insert(),
+            [
+                dict(
+                    claim_id=row["claim_id"],
+                    dataset=dataset,
+                    outcome=row["decision"],
+                    cents=int(Decimal(str(row["payout"])) * 100),
+                    tiny=int(row["tiny"]),
+                )
+                for row in labels
+            ],
+        )
+
+
+def read(path: Path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def copies(db: Connection, run_id: str, dataset: str, tiny: bool) -> list[str]:
+    sources = db.execute(
+        text("""
+        SELECT s.claim_id, s.evidence
+        FROM evaluation_sources s JOIN evaluation_answer_keys a
+        USING (claim_id, dataset)
+        WHERE s.dataset=:dataset AND (a.tiny=1 OR NOT :tiny)
+    """),
+        {"dataset": dataset, "tiny": tiny},
+    ).mappings()
+    ordered = sorted(
+        ((json.loads(row["evidence"]), row["claim_id"]) for row in sources),
+        key=lambda pair: (pair[0]["submitted_on"], pair[1]),
+    )
+    if not ordered:
+        raise HTTPException(409, "Seed the evaluation datasets first.")
+    mapping, records = [], []
+    for evidence, source_id in ordered:
+        claim_id = "EVAL-" + str(uuid4())
+        evidence["claim_id"] = claim_id
+        mapping.append(dict(claim_id=claim_id, source_id=source_id, run_id=run_id))
+        records.append(dict(id=claim_id, evidence=json.dumps(evidence)))
+    db.execute(schema.claims.insert(), records)
+    db.execute(schema.evaluation_copies.insert(), mapping)
+    return [row["id"] for row in records]
+
+
+def is_copy(db: Connection, claim_id: str) -> bool:
+    copies = schema.evaluation_copies
+    return (
+        db.scalar(select(copies.c.claim_id).where(copies.c.claim_id == claim_id))
+        is not None
+    )
+
+
+def mistake_cents(outcome: str, cents: int, expected: str, expected_cents: int) -> int:
+    if outcome == expected:
+        return abs(cents - expected_cents) if outcome == "approve" else 0
+    return {"decline": 150_000, "approve": cents, "refer": 5_000}[outcome]
+
+
+def compare(claim: dict, label: dict) -> dict:
+    outcome = claim["outcome"] or "refer"
+    cents = claim["cents"] or 0
+    expected, expected_cents = label["outcome"], label["cents"]
+    return {
+        **claim,
+        "source_id": label["source_id"],
+        "handler_outcome": expected,
+        "handler_payout": expected_cents / 100,
+        "agent_outcome": outcome,
+        "payout": cents / 100,
+        "decision_match": outcome == expected,
+        "match": outcome == expected
+        and abs(cents - expected_cents) <= PAYOUT_TOLERANCE_CENTS,
+        "mistake_cost": mistake_cents(outcome, cents, expected, expected_cents) / 100,
+    }
+
+
+def score(db: Connection, run: dict) -> dict:
+    labels = db.execute(
+        text("""
+        SELECT e.claim_id, e.source_id, a.outcome, a.cents
+        FROM evaluation_copies e JOIN evaluation_answer_keys a
+        ON a.claim_id=e.source_id AND a.dataset=:dataset
+        WHERE e.run_id=:run_id
+    """),
+        {"dataset": run["dataset"], "run_id": run["id"]},
+    ).mappings()
+    by_id = {row["claim_id"]: dict(row) for row in labels}
+    items = [compare(item, by_id[item["claim_id"]]) for item in run["items"]]
+    size = len(items) or 1
+    scores = {
+        "decision_accuracy": sum(item["decision_match"] for item in items) / size,
+        "accuracy": sum(item["match"] for item in items) / size,
+        "cost_of_mistakes": sum(item["mistake_cost"] for item in items),
+        "straight_through": sum(item["agent_outcome"] != "refer" for item in items)
+        / size,
+        "cost_per_claim": run["cost"] / size,
+        "seconds_per_claim": run["claim_seconds"] / size,
+    }
+    return {**run, "items": items, "scores": scores}

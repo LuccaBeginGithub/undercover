@@ -24,6 +24,7 @@ const original: Claim = {
   ...row,
   incident_date: "2026-05-02",
   incident_location: "Rome",
+  evaluation_copy: false,
   summary: "Overnight delay",
   story: "My flight was delayed.",
   items: [{ description: "Hotel", category: "accommodation", amount: 1010 }],
@@ -73,16 +74,20 @@ function serve() {
   let queueReview: unknown = null;
   const fetcher = vi.fn((url: string, options?: RequestInit) => {
     let body: unknown;
-    if (url.endsWith("/queue-review") || url.endsWith("/queue-review/capped")) {
-      if (options?.method === "POST")
-        queueReview = {
-          status: "running",
-          total: 1,
-          attempted: 0,
-          needs_retry: 0,
-          summary: null,
-          items: [],
-        };
+    if (url.endsWith("/dispatches")) {
+      queueReview = {
+        id: "run",
+        status: "running",
+        concurrency: 3,
+        items: [],
+        cost: 0,
+        seconds: 0,
+        claim_seconds: 0,
+        outcomes: { approve: 0, decline: 0, refer: 0 },
+        missing_usage: 0,
+      };
+      body = { id: "run" };
+    } else if (url.endsWith("/dispatches/latest")) {
       body = queueReview;
     } else if (url.endsWith("/run")) {
       claim = {
@@ -119,8 +124,6 @@ function serve() {
     else if (url.endsWith("/handlers"))
       body = [{ handler_id: "H1", name: "Alex", can_approve_over_limit: true }];
     else if (url.endsWith("/claims")) body = [row];
-    else if (url.endsWith("/instructions/queue"))
-      body = "Plan the waiting claims.";
     else if (url.endsWith("/instructions")) body = "Apply the policy wording.";
     else body = claim;
     return Promise.resolve(Response.json(body === undefined ? {} : body));
@@ -146,7 +149,6 @@ it("opens the queue, filters it and displays instructions", async () => {
   expect(screen.queryByText("Claims operations")).toBeNull();
   route("instructions");
   expect(await screen.findByText("Apply the policy wording.")).toBeDefined();
-  expect(screen.getByText("Plan the waiting claims.")).toBeDefined();
   expect(screen.queryByRole("textbox")).toBeNull();
 });
 it("reads evidence, starts review and signs off a saved approval", async () => {
@@ -185,43 +187,130 @@ it("recovers from an API failure", async () => {
   expect(await screen.findByText("TEST-01")).toBeDefined();
 });
 
-it("starts the queue once and disables the button while it runs", async () => {
+it("sends the dispatch concurrency and shows a running dispatch", async () => {
   const fetcher = serve();
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: "Process queue" }));
-  const button = await screen.findByRole<HTMLButtonElement>("button", {
-    name: "Processing queue…",
-  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Start dispatch" }),
+  );
   expect(
-    fetcher.mock.calls.filter(([, options]) => options?.method === "POST"),
-  ).toEqual([["/api/queue-review", { method: "POST" }]]);
-  expect(button.disabled).toBe(true);
+    await screen.findByRole("heading", { name: "Dispatch" }),
+  ).toBeDefined();
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "Dispatch running…" })
+      .disabled,
+  ).toBe(true);
+  expect(
+    fetcher.mock.calls.find(([url]) => url.endsWith("/dispatches"))?.[1]?.body,
+  ).toBe('{"concurrency":3}');
 });
 
-it("validates the trial limit and reports a start error", async () => {
+it("validates concurrency and reports a start error", async () => {
   const fetcher = serve();
   const originalFetch = fetcher.getMockImplementation();
   if (!originalFetch) throw new Error("Missing API mock");
   fetcher.mockImplementation((url, options) => {
-    if (url.endsWith("/capped"))
+    if (url.endsWith("/dispatches")) {
       return Promise.resolve(
         Response.json({ detail: "Already running" }, { status: 409 }),
       );
+    }
     return originalFetch(url, options);
   });
   render(<App />);
-  const limit = await screen.findByRole("spinbutton", { name: "Trial limit" });
-  const trial = screen.getByRole<HTMLButtonElement>("button", {
-    name: "Run trial",
+  const input = await screen.findByRole("spinbutton", { name: "Claim agents" });
+  const button = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Start dispatch",
   });
-  fireEvent.change(limit, { target: { value: "0" } });
-  expect(trial.disabled).toBe(true);
-  fireEvent.change(limit, { target: { value: "3" } });
-  fireEvent.click(trial);
+  fireEvent.change(input, { target: { value: "26" } });
+  expect(button.disabled).toBe(true);
+  fireEvent.change(input, { target: { value: "5" } });
+  fireEvent.click(button);
   expect((await screen.findByRole("alert")).textContent).toContain(
     "Already running",
   );
   expect(
-    fetcher.mock.calls.find(([url]) => url.endsWith("/capped"))?.[1]?.body,
-  ).toBe('{"max_claims":3}');
+    fetcher.mock.calls.find(([url]) => url.endsWith("/dispatches"))?.[1]?.body,
+  ).toBe('{"concurrency":5}');
+});
+
+it("starts an evaluation and opens its comparison table", async () => {
+  const base = {
+    id: "eval-1",
+    status: "finished",
+    concurrency: 5,
+    cost: 0.005,
+    seconds: 4,
+    claim_seconds: 10,
+    missing_usage: 1,
+    dataset: "held_out",
+    tiny: true,
+    model: "scripted",
+    reasoning_effort: "low",
+    started_at: "2026-05-03",
+    scores: {
+      decision_accuracy: 0.8,
+      accuracy: 0.6,
+      cost_of_mistakes: 1500,
+      straight_through: 0.8,
+      cost_per_claim: 0.001,
+      seconds_per_claim: 2,
+    },
+  };
+  const detail = {
+    ...base,
+    items: [
+      {
+        claim_id: "EVAL-1",
+        source_id: "CLM-1101",
+        handler_outcome: "approve",
+        handler_payout: 420,
+        agent_outcome: "decline",
+        outcome: "decline",
+        match: false,
+        reason: "Costs were excluded.",
+        payout: 0,
+        cost: 0.001,
+        seconds: 2,
+      },
+    ],
+  };
+  let started = false;
+  const fetcher = vi.fn((url: string, options?: RequestInit) => {
+    if (options?.method === "POST") {
+      started = true;
+      return Promise.resolve(Response.json({ id: base.id }));
+    }
+    const list = started ? [base] : [];
+    return Promise.resolve(
+      Response.json(url.endsWith("/eval-1") ? detail : list),
+    );
+  });
+  vi.stubGlobal("fetch", fetcher);
+  route("scoreboard");
+  render(<App />);
+  expect(await screen.findByText("No evaluations yet.")).toBeDefined();
+  fireEvent.change(screen.getByLabelText("Dataset"), {
+    target: { value: "held_out" },
+  });
+  fireEvent.click(screen.getByLabelText("Five tiny claims"));
+  fireEvent.change(screen.getByLabelText("Claim agents"), {
+    target: { value: "5" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Start evaluation" }));
+  expect(
+    await screen.findByRole("link", { name: "Held-out set · Tiny" }),
+  ).toBeDefined();
+  expect(screen.getByText("$1,500.00")).toBeDefined();
+  expect(
+    fetcher.mock.calls.find(([, options]) => options?.method === "POST")?.[1]
+      ?.body,
+  ).toBe('{"dataset":"held_out","tiny":true,"concurrency":5}');
+  route("scoreboard/eval-1");
+  expect(await screen.findByText("Miss")).toBeDefined();
+  expect(screen.getByText("Approved · $420.00")).toBeDefined();
+  expect(screen.getByText("Declined · $0.00")).toBeDefined();
+  expect(
+    screen.getByRole("link", { name: "CLM-1101" }).getAttribute("href"),
+  ).toBe("#claims/EVAL-1");
 });

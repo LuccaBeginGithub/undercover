@@ -16,6 +16,7 @@ from langgraph.prebuilt import ToolNode
 from langgraph.types import Command, interrupt
 
 from agent.tools import claim_tools
+from agent.usage import reported_usage
 
 
 class ModelBudgetExceeded(RuntimeError):
@@ -93,11 +94,17 @@ class ClaimReview:
         reply = self.model.invoke(
             [SystemMessage(content=instructions.json()), *state["messages"]], config
         )
-        self.report(f"Completed model call {reserved.json()['calls']}.")
+        number = reserved.json()["calls"]
         if isinstance(reply, AIMessage):
+            if work_id := config.get("configurable", {}).get("work_id"):
+                self.client.put(
+                    f"/api/agent/work-slices/{work_id}/calls/{number}",
+                    json=reported_usage(reply),
+                ).raise_for_status()
             reported = reply.response_metadata.get("model_name")
             if reported and reported != self.requested_model:
                 self.report(f"Provider reported model {reported}")
+        self.report(f"Completed model call {number}.")
         return {"messages": [reply]}
 
     def record(self, state: ClaimState) -> dict:

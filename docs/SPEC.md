@@ -15,7 +15,9 @@ We want an AI agent, the UnderCover Agent, to work the queue the way a handler d
 - calculate the payout with UnderCover's payout rules when it approves
 - explain the decision in two or three sentences and record the relevant wording and manual references
 
-Handlers can start all waiting claims, limit a trial to a chosen number of claims, or start a review for one named claim. The queue agent chooses the order and delegates each claim to its own claim agent. The agent resumes an interrupted review on the same attempt and finishes a stopped queue run before new work. It checks for missed work and reports the outcomes at the end of the run. An undecided claim returns to waiting after its first failure. The queue agent retries it during the run. After two failed attempts, the claim is left for a handler.
+Handlers choose how many claim agents to run at once and start a dispatch. The dispatcher works eligible claims oldest submitted first. A stopped review resumes on its saved attempt the next time it is dispatched. Rate limits and timeouts retry from the last saved step. Other failures get a fresh attempt, and a second failed attempt leaves the claim for a handler.
+
+Handlers can also run an evaluation on copies from either labelled set, choosing all 25 claims or its five tiny claims. Approvals above the limit count as evaluated while they await sign-off. Evaluation copies cannot be signed off.
 
 When an approval needs sign-off, the claim agent pauses. The handler's sign-off moves the claim to **In progress** until the agent resumes and records the simulated payment. The sign-off stands if the agent is offline.
 
@@ -24,10 +26,11 @@ Our goal is to handle claims straight through, as accurately as our handlers do.
 ## What the team needs to see
 
 - The queue shows which claims are waiting, in progress, waiting for sign-off, decided or left for a handler.
-- The current run's ordered to-do list and its summary.
+- Each dispatch's claims, outcomes, payouts awaiting sign-off, model cost and working time.
 - Each claim in full, with the agent's decision and its reasons.
 - The agent's steps as it works, including which wording and manual sections it read.
-- The queue and claim agents' instructions, read only.
+- The claim agent's instructions, read only.
+- A scoreboard with evaluation accuracy, mistake cost, straight-through rate, model cost, time and claim comparisons.
 
 ## Rules
 
@@ -38,7 +41,7 @@ Our goal is to handle claims straight through, as accurately as our handlers do.
 
 ## Our records
 
-Everything is in `data/`, described in `data/README.md`: the claims queue, the policies, the customers, the plans, the handlers, the policy wording and the claims manual. The held-out claims in `data/evals/` are for checking the agent later and stay out of the queue.
+Everything is in `data/`, described in `data/README.md`: the claims queue, the policies, the customers, the plans, the handlers, the policy wording and the claims manual. The held-out claims in `data/evals/` are for evaluations and stay out of the queue.
 
 ## Not for now
 

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { Claim, QueueRow } from "../dashboard/src/claims";
+import type { Claim } from "../dashboard/src/claims";
 
 async function openAndReview(page: Page, id: string) {
   await page.goto("/");
@@ -110,77 +110,3 @@ for (const [id, outcome, reason] of [
     },
   );
 }
-
-test("runs a capped trial and keeps the to-do list after reload", async ({
-  page,
-}) => {
-  await page.goto("/");
-  const response = await page.request.get("/api/claims");
-  const claims = (await response.json()) as QueueRow[];
-  const waiting = claims.filter((claim) => claim.status === "waiting").length;
-  await page.getByRole("spinbutton", { name: "Trial limit" }).fill("5");
-  const started = page.waitForResponse((request) =>
-    request.url().endsWith("/api/queue-review/capped"),
-  );
-  await page.getByRole("button", { name: "Run trial" }).click();
-  expect((await started).request().postDataJSON()).toEqual({ max_claims: 5 });
-  await page.reload();
-  const todo = page.getByRole("region", { name: "Run to-do list" });
-  await expect(todo.getByText("5 of 5 worked")).toBeVisible();
-  await expect(todo.getByText("Done", { exact: true })).toHaveCount(5);
-  await expect(page.getByRole("button", { name: /^Waiting \d/ })).toContainText(
-    String(waiting - 5),
-  );
-  const claim = todo.getByRole("link").first();
-  await claim.click();
-  await expect(
-    page.getByText(/Read claims manual 2026\.2, section 10/),
-  ).toBeVisible();
-  await page.getByRole("link", { name: "Agent instructions" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Running the queue" }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("heading", { name: "Working a claim" }),
-  ).toBeVisible();
-});
-
-test("processes the full waiting queue with one action", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByRole("link", { name: "CLM-1025" })).toBeVisible();
-  const response = await page.request.get("/api/claims");
-  const claims = (await response.json()) as QueueRow[];
-  const waiting = claims.filter((claim) => claim.status === "waiting");
-  expect(waiting.length).toBeGreaterThan(1);
-
-  await page.getByRole("button", { name: /^Decided/ }).click();
-  await page.getByRole("button", { name: "Process queue" }).click();
-  await expect(
-    page.getByRole("button", { name: "Processing queue…" }),
-  ).toBeDisabled();
-  await page.reload();
-  await expect(
-    page.getByRole("button", { name: "Processing queue…" }),
-  ).toBeDisabled();
-  await expect(
-    page.getByRole("button", { name: "Process queue", exact: true }),
-  ).toBeDisabled({ timeout: 25_000 });
-  await expect(page.getByText(/Queue review finished/)).toBeVisible();
-  const reviewed = await Promise.all(
-    waiting.map((claim) => savedClaim(page, claim.claim_id)),
-  );
-  expect(reviewed.every((claim) => claim.decision !== null)).toBe(true);
-  const held = reviewed.find((claim) => claim.claim_id === "CLM-1025");
-  expect(held).toMatchObject({ status: "waiting_for_sign_off", payment: null });
-
-  await page
-    .getByRole("region", { name: "Run to-do list" })
-    .getByRole("link", { name: "CLM-1025" })
-    .click();
-  await page.getByLabel("Signing handler").selectOption("HND-01");
-  await page.getByRole("button", { name: "Sign off payment" }).click();
-  await expect(
-    page.getByText("Simulated payment recorded · Dana Whitfield"),
-  ).toBeVisible();
-  expect((await savedClaim(page, "CLM-1025")).payment?.amount).toBe(1200);
-});

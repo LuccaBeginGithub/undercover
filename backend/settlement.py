@@ -100,7 +100,7 @@ def approval_status(db: Connection, cents: int) -> str:
 
 
 def save_decision(claim_id: str, decision: Decision) -> dict:
-    with store.database(write=True) as db:
+    with store.database(write=True, claim_id=claim_id) as db:
         current = store.detail(db, claim_id)
         if saved := current["decision"]:
             if same_decision(saved, decision):
@@ -171,13 +171,15 @@ def pay(db: Connection, claim_id: str, cents: int) -> dict:
 @router.post("/payment", operation_id="pay_claim")
 def pay_claim(claim_id: str, payment: Payment) -> dict:
     """Record a simulated payment for the exact approved amount."""
-    with store.database(write=True) as db:
+    with store.database(write=True, claim_id=claim_id) as db:
         return pay(db, claim_id, int(payment.amount * 100))
 
 
 def save_signoff(claim_id: str, handler_id: str) -> dict:
-    with store.database(write=True) as db:
+    with store.database(write=True, claim_id=claim_id) as db:
         row = store.detail_row(db, claim_id)
+        if row["evaluation_copy"]:
+            raise HTTPException(409, "Evaluation claims cannot be signed off.")
         if row["status"] != "waiting_for_sign_off":
             raise HTTPException(409, "This claim is not waiting for sign-off.")
         if handler_id not in {

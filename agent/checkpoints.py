@@ -1,7 +1,7 @@
 """Open the synchronous checkpoint store selected for this run."""
 
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -15,17 +15,19 @@ from backend.store import sqlite_path
 
 
 @contextmanager
-def open_saver() -> Iterator[BaseCheckpointSaver]:
+def saver_factory() -> Iterator[Callable[[], BaseCheckpointSaver]]:
     url = os.getenv("DATABASE_URL")
     if not url:
         with SqliteSaver.from_conn_string(sqlite_path()) as saver:
-            yield saver
+            saver.setup()
+            yield lambda: saver
         return
     with ConnectionPool[Connection[DictRow]](
         conninfo=url,
         min_size=1,
         max_size=4,
         open=False,
+        timeout=120,
         kwargs={
             "autocommit": True,
             "prepare_threshold": 0,
@@ -38,4 +40,10 @@ def open_saver() -> Iterator[BaseCheckpointSaver]:
             connection.execute("CREATE SCHEMA IF NOT EXISTS undercover")
         saver = PostgresSaver(pool)
         saver.setup()
-        yield saver
+        yield lambda: PostgresSaver(pool)
+
+
+@contextmanager
+def open_saver() -> Iterator[BaseCheckpointSaver]:
+    with saver_factory() as create:
+        yield create()

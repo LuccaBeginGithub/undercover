@@ -1,5 +1,4 @@
 import sqlite3
-from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
 import httpx
@@ -9,7 +8,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
 from agent import graph, main
-from backend import agent_client, queue_state, reviews, store
+from backend import agent_client, reviews, store
 from backend.main import app
 
 CLAIM = "/api/claims/CLM-1001"
@@ -99,11 +98,9 @@ class Stopped(BaseException):
     pass
 
 
-def test_recover_capped_queue_with_saved_steps(client, connected_agent, monkeypatch):
+def test_dispatch_recovers_saved_steps(client, connected_agent, monkeypatch):
     with store.database(write=True) as db:
-        run_id, _ = queue_state.start(db, 2)
-        queue_state.set_plan(db, run_id, ["CLM-1001", "CLM-1002"])
-        queue_state.admit(db, run_id, "CLM-1001")
+        db.exec_driver_sql("UPDATE claims SET status='decided' WHERE id<>'CLM-1001'")
         thread_id = reviews.begin(db, "CLM-1001")
 
     def stopped_model():
@@ -114,31 +111,24 @@ def test_recover_capped_queue_with_saved_steps(client, connected_agent, monkeypa
     with pytest.raises(Stopped):
         main.run("CLM-1001", thread_id, ScriptedModel(messages=stopped_model()))
     assert call_count(thread_id) == 2
-    before = client.get("/api/queue-review").json()
-    assert before["items"][0]["attempts"] == 1
 
     class ResumedModel(ScriptedModel):
         def _generate(self, messages, *args, **kwargs):
             assert any("POL-2001" in message.text for message in messages)
             return super()._generate(messages, *args, **kwargs)
 
-    models = iter(
-        [
-            ResumedModel(messages=iter([approval(420)])),
-            ScriptedModel(messages=iter([approval(500)])),
-        ]
+    monkeypatch.setattr(
+        main, "model", lambda: ResumedModel(messages=iter([approval(420)]))
     )
-    monkeypatch.setattr(main, "model", lambda: next(models))
     with connected_agent(client):
-        pass
-    after = client.get("/api/queue-review").json()
+        assert (
+            client.post("/api/dispatches", json={"concurrency": 3}).status_code == 202
+        )
+    after = client.get("/api/dispatches/latest").json()
     assert after["status"] == "finished"
-    assert after["run_id"] == run_id
-    assert [row["claim_id"] for row in after["items"]] == ["CLM-1001", "CLM-1002"]
-    assert [row["attempts"] for row in after["items"]] == [1, 1]
+    assert [row["claim_id"] for row in after["items"]] == ["CLM-1001"]
     assert call_count(thread_id) == 3
     assert client.get(CLAIM).json()["payment"]["amount"] == 420
-    assert client.get("/api/claims/CLM-1003").json()["status"] == "waiting"
 
 
 @pytest.mark.parametrize("lost_step", ["decision/with-references", "payment"])
@@ -176,16 +166,6 @@ def test_recovers_lost_write_response(client, monkeypatch, lost_step):
     messages = [event["message"] for event in client.get(CLAIM + "/activity").json()]
     assert messages.count("Decision recorded: approve.") == 1
     assert messages.count("Simulated payment recorded.") == 1
-
-
-def test_only_one_concurrent_queue_starts(client):
-    def start(_):
-        return client.post(
-            "/api/queue-review/capped", json={"max_claims": 2}
-        ).status_code
-
-    with ThreadPoolExecutor(2) as pool:
-        assert sorted(pool.map(start, range(2))) == [202, 409]
 
 
 def test_existing_sqlite_history(tmp_path, monkeypatch):

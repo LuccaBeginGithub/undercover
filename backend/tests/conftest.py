@@ -2,10 +2,11 @@ from contextlib import contextmanager
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from agent import main, service
-from backend import agent_client
+from backend import agent_client, agent_service
 
 
 @pytest.fixture
@@ -30,12 +31,20 @@ def connected_agent(monkeypatch):
         )
         with TestClient(service.app) as agent, monkeypatch.context() as patch:
             patch.setattr(agent_client, "notify", agent.post)
+
+            def start(payload):
+                response = agent.post("/runs", json=payload)
+                if response.is_error:
+                    raise HTTPException(response.status_code, response.json()["detail"])
+                return response.json()
+
+            patch.setattr(agent_service, "start", start)
             worker = service.app.state.worker
-            worker.queue_worker.submit(lambda: None).result(timeout=5)
+            worker.run_worker.submit(lambda: None).result(timeout=5)
             try:
                 yield agent
             finally:
-                worker.queue_worker.submit(lambda: None).result(timeout=15)
+                worker.run_worker.submit(lambda: None).result(timeout=15)
                 worker.claim_workers.shutdown()
 
     return connect

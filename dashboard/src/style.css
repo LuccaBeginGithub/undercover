@@ -592,3 +592,14 @@ details:last-child {
     font-size: 13px;
   }
 }
+
+.score-miss {
+  color: var(--ink);
+  background: #ef476f;
+  border-radius: 0.4rem;
+  padding: 0.2rem 0.4rem;
+}
+
+.queue-actions input[type="number"] {
+  width: 4.5rem;
+}

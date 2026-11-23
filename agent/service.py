@@ -1,20 +1,21 @@
-"""HTTP entry point for durable claim and queue work."""
+"""Accept dispatches, evaluations and individual claim resumes."""
 
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from starlette.concurrency import run_in_threadpool
 
-from agent.checkpoints import open_saver
+from agent.checkpoints import saver_factory
 from agent.worker import Worker
+from backend.runs import RunStart
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    with open_saver() as saver:
-        worker = Worker(saver)
+    with saver_factory() as create_saver:
+        worker = Worker(create_saver)
         app.state.worker = worker
-        worker.queue_worker.submit(worker.recover_on_startup)
+        worker.run_worker.submit(worker.recover_on_startup)
         try:
             yield
         finally:
@@ -30,11 +31,10 @@ def health() -> dict:
     return {"status": "ok"}
 
 
-@app.post("/work", operation_id="wake_agent", status_code=202)
-def wake(request: Request) -> dict:
-    """Schedule the saved reviews and queue run for execution."""
-    request.app.state.worker.wake()
-    return {"accepted": True}
+@app.post("/runs", operation_id="start_swarm_run", status_code=202)
+def start_run(spec: RunStart, request: Request) -> dict:
+    """Accept a dispatch or evaluation for background execution."""
+    return {"id": request.app.state.worker.start(spec)}
 
 
 @app.post("/claims/{claim_id}/resume", operation_id="wake_claim", status_code=202)

@@ -15,7 +15,7 @@ from sqlalchemy import URL, Connection, create_engine, inspect, select, table, t
 from sqlalchemy.engine import RowMapping, make_url
 from sqlalchemy.pool import NullPool
 
-from backend import schema
+from backend import evaluations, schema
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
@@ -33,6 +33,7 @@ def postgres_engine(url: str):
         pool_size=4,
         max_overflow=0,
         pool_recycle=600,
+        pool_timeout=120,
         skip_autocommit_rollback=True,
     )
 
@@ -51,7 +52,9 @@ def close() -> None:
 
 
 @contextmanager
-def database(*, write: bool = False) -> Iterator[Connection]:
+def database(
+    *, write: bool = False, serialized: bool = True, claim_id: str | None = None
+) -> Iterator[Connection]:
     url = os.getenv("DATABASE_URL")
     if url:
         engine = postgres_engine(url)
@@ -61,8 +64,10 @@ def database(*, write: bool = False) -> Iterator[Connection]:
                 yield db.execution_options(isolation_level="AUTOCOMMIT")
             return
         with engine.begin() as db:
-            # Match SQLite's single writer for the related review and queue updates.
-            db.execute(text("SELECT pg_advisory_xact_lock(751003)"))
+            if claim_id is not None:
+                lock_claim(db, claim_id)
+            elif serialized:
+                db.execute(text("SELECT pg_advisory_xact_lock(751003)"))
             yield db
         return
 
@@ -73,6 +78,14 @@ def database(*, write: bool = False) -> Iterator[Connection]:
         db.exec_driver_sql("PRAGMA foreign_keys = ON")
         db.exec_driver_sql("BEGIN IMMEDIATE" if write else "BEGIN")
         yield db
+
+
+def lock_claim(db: Connection, claim_id: str) -> None:
+    if db.dialect.name == "postgresql":
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(751004, hashtext(:claim_id))"),
+            {"claim_id": claim_id},
+        )
 
 
 @contextmanager
@@ -125,8 +138,10 @@ def has_active_reviews(db: Connection) -> bool:
         db.execute(
             text("""
         SELECT EXISTS(SELECT 1 FROM reviews JOIN claims ON reviews.claim_id=claims.id
-            WHERE claims.status <> 'waiting_for_sign_off')
-        OR EXISTS(SELECT 1 FROM queue_review WHERE status='running')
+            WHERE claims.status='in_progress' AND NOT EXISTS (
+                SELECT 1 FROM evaluation_copies e WHERE e.claim_id=claims.id
+            ))
+        OR EXISTS(SELECT 1 FROM swarm_runs WHERE status='running')
     """)
         ).scalar_one()
     )
@@ -137,9 +152,12 @@ def clear_pilot_data(db: Connection) -> None:
         raise ResetBlocked(
             "A review is active. Wait for it to finish before resetting."
         )
+    existing = set(inspect(db).get_table_names())
+    for name in ("queue_items", "queue_runs", "queue_review"):
+        if name in existing:
+            db.execute(text(f"DROP TABLE {name}"))
     for product_table in reversed(schema.metadata.sorted_tables):
         db.execute(product_table.delete())
-    existing = set(inspect(db).get_table_names())
     for name in ("checkpoint_writes", "checkpoint_blobs", "checkpoints", "writes"):
         if name in existing:
             db.execute(table(name).delete())
@@ -154,6 +172,8 @@ def initialize(directory: Path = DATA, *, reset: bool = False) -> None:
             clear_pilot_data(db)
         if db.execute(select(schema.settings.c.key).limit(1)).first() is None:
             seed(db, directory)
+        if db.scalar(select(schema.answer_keys.c.claim_id).limit(1)) is None:
+            evaluations.seed(db, directory)
 
 
 def setting(db: Connection, key: str):
@@ -178,7 +198,8 @@ def detail_row(db: Connection, claim_id: str):
     row = (
         db.execute(
             text("""
-            SELECT c.evidence, c.status, d.outcome, d.cents AS decision_cents, d.reason,
+            SELECT c.evidence, c.status, e.claim_id IS NOT NULL AS evaluation_copy,
+                d.outcome, d.cents AS decision_cents, d.reason,
                 d.section, r.manual_version, r.manual_sections, r.calculation,
                 r.decided_at, r.decided_by, p.cents AS paid_cents, p.paid_at,
                 p.handler_id AS payment_handler, s.handler_id AS signing_handler,
@@ -186,6 +207,7 @@ def detail_row(db: Connection, claim_id: str):
                 (SELECT value FROM settings WHERE key='handlers') AS handlers,
                 (SELECT value FROM settings WHERE key='limit_cents') AS limit_cents
             FROM claims c
+            LEFT JOIN evaluation_copies e ON e.claim_id=c.id
             LEFT JOIN decisions d ON d.claim_id=c.id
             LEFT JOIN decision_references r ON r.claim_id=c.id
             LEFT JOIN payments p ON p.claim_id=c.id
@@ -244,6 +266,7 @@ def claim_detail(row: RowMapping) -> dict:
     return {
         **json.loads(row["evidence"]),
         "status": row["status"],
+        "evaluation_copy": bool(row["evaluation_copy"]),
         "decision": decision_detail(row),
         "signoff": signoff_detail(row),
         "payment": payment_detail(row),
@@ -259,7 +282,9 @@ def queue(db: Connection) -> list[dict]:
         text("""
         SELECT c.id AS claim_id, c.status, c.evidence, d.outcome AS decision_outcome,
         d.cents / 100.0 AS payout FROM claims c
-        LEFT JOIN decisions d ON d.claim_id=c.id ORDER BY c.id
+        LEFT JOIN decisions d ON d.claim_id=c.id
+        WHERE NOT EXISTS (SELECT 1 FROM evaluation_copies e WHERE e.claim_id=c.id)
+        ORDER BY c.id
     """)
     ).mappings()
     return [queue_entry(dict(row)) for row in rows]

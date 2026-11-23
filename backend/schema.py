@@ -78,41 +78,6 @@ review_failures = Table(
     Column("claim_id", Text, ForeignKey("claims.id"), primary_key=True),
     Column("failures", Integer, nullable=False),
 )
-queue_review = Table(
-    "queue_review",
-    metadata,
-    Column("id", Integer, primary_key=True),
-    Column("status", Text, nullable=False),
-    Column("total", Integer, nullable=False),
-    Column("attempted", Integer, nullable=False),
-    Column("needs_retry", Integer, nullable=False),
-)
-queue_runs = Table(
-    "queue_runs",
-    metadata,
-    Column(
-        "id",
-        Integer,
-        ForeignKey("queue_review.id", ondelete="CASCADE"),
-        primary_key=True,
-    ),
-    Column("run_id", Text, unique=True, nullable=False),
-    Column("summary", Text),
-)
-queue_items = Table(
-    "queue_items",
-    metadata,
-    Column(
-        "run_id",
-        Text,
-        ForeignKey("queue_runs.run_id", ondelete="CASCADE"),
-        primary_key=True,
-    ),
-    Column("claim_id", Text, ForeignKey("claims.id"), primary_key=True),
-    Column("position", Integer),
-    Column("attempts", Integer, nullable=False, server_default="0"),
-    Column("state", Text, nullable=False, server_default="todo"),
-)
 activity = Table(
     "activity",
     metadata,
@@ -120,4 +85,73 @@ activity = Table(
     Column("claim_id", Text, ForeignKey("claims.id")),
     Column("message", Text, nullable=False),
     Column("recorded_at", Text, server_default=timestamp),
+)
+
+runs = Table(
+    "swarm_runs",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("dataset", Text, nullable=False),
+    Column("tiny", Integer, nullable=False),
+    Column("concurrency", Integer, nullable=False),
+    Column("model", Text, nullable=False),
+    Column("reasoning_effort", Text, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("started_at", Text, nullable=False),
+    Column("finished_at", Text),
+)
+run_claims = Table(
+    "swarm_run_claims",
+    metadata,
+    Column("run_id", Text, ForeignKey("swarm_runs.id"), primary_key=True),
+    Column("claim_id", Text, ForeignKey("claims.id"), primary_key=True),
+    Column("position", Integer, nullable=False),
+    Column("final_status", Text),
+    Column("final_outcome", Text),
+    Column("final_cents", BigInteger),
+)
+work_slices = Table(
+    "claim_work_slices",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("claim_id", Text, ForeignKey("claims.id"), nullable=False),
+    Column("thread_id", Text, nullable=False),
+    Column("run_id", Text, ForeignKey("swarm_runs.id")),
+    Column("started_at", Text, nullable=False),
+    Column("last_seen_at", Text, nullable=False),
+    Column("finished_at", Text),
+)
+model_usage = Table(
+    "claim_model_usage",
+    metadata,
+    Column("thread_id", Text, primary_key=True),
+    Column("call_number", Integer, primary_key=True),
+    Column("work_id", Text, ForeignKey("claim_work_slices.id"), nullable=False),
+    Column("input_tokens", Integer),
+    Column("output_tokens", Integer),
+    Column("total_tokens", Integer),
+    Column("cost", Text),
+)
+evaluation_sources = Table(
+    "evaluation_sources",
+    metadata,
+    Column("claim_id", Text, primary_key=True),
+    Column("dataset", Text, primary_key=True),
+    Column("evidence", Text, nullable=False),
+)
+answer_keys = Table(
+    "evaluation_answer_keys",
+    metadata,
+    Column("claim_id", Text, primary_key=True),
+    Column("dataset", Text, primary_key=True),
+    Column("outcome", Text, nullable=False),
+    Column("cents", BigInteger, nullable=False),
+    Column("tiny", Integer, nullable=False),
+)
+evaluation_copies = Table(
+    "evaluation_copies",
+    metadata,
+    Column("claim_id", Text, ForeignKey("claims.id"), primary_key=True),
+    Column("source_id", Text, nullable=False),
+    Column("run_id", Text, ForeignKey("swarm_runs.id"), nullable=False),
 )

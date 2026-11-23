@@ -28,7 +28,3 @@ def test_manual_section(tmp_path, monkeypatch, section, title, passage):
         assert "## " not in result["text"]
         assert client.get("/api/reference-sections/manual/50").status_code == 404
         assert client.get("/api/reference-sections/evals/1").status_code == 404
-        assert (
-            "Delegate one claim at a time"
-            in client.get("/api/instructions/queue").json()
-        )

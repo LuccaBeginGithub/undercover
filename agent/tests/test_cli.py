@@ -1,4 +1,3 @@
-import json
 import sys
 
 import httpx
@@ -7,34 +6,37 @@ import pytest
 from agent import __main__ as cli
 
 
-@pytest.mark.parametrize("recovering", [False, True])
-def test_cli_starts_or_recovers_queue(monkeypatch, recovering):
+@pytest.mark.parametrize("status", ["waiting", "in_progress"])
+def test_cli_starts_or_resumes_named_claim(monkeypatch, status):
     requests = []
 
-    def backend(request):
-        if request.url.path == "/api/agent/work":
-            queue = {"run_id": "saved", "status": "running"} if recovering else None
-            return httpx.Response(200, json={"claims": [], "queue": queue})
-        requests.append((request.url.path, json.loads(request.content)))
-        return httpx.Response(202, json={"run_id": "new"})
-
-    def wake(url, *, timeout):
-        requests.append((httpx.URL(url).path, None))
+    def handle(request):
+        requests.append((request.method, request.url.path))
+        if request.method == "GET":
+            return httpx.Response(
+                200, json={"status": status, "evaluation_copy": False}
+            )
         return httpx.Response(202, json={"accepted": True})
 
-    monkeypatch.setattr(sys, "argv", ["agent", "--max-claims", "5"])
-    monkeypatch.setattr(
-        cli,
-        "backend",
-        lambda: httpx.Client(
-            base_url="http://testserver",
-            transport=httpx.MockTransport(backend),
-        ),
-    )
-    monkeypatch.setattr(cli.httpx, "post", wake)
+    def client():
+        return httpx.Client(
+            base_url="http://test", transport=httpx.MockTransport(handle)
+        )
+
+    def notify(url, *, timeout):
+        with client() as api:
+            return api.post(url)
+
+    monkeypatch.setattr(cli, "backend", client)
+    monkeypatch.setattr(cli.httpx, "post", notify)
+    monkeypatch.setattr(sys, "argv", ["agent", "CLM-1001"])
     cli.main()
-    assert requests == (
-        [("/work", None)]
-        if recovering
-        else [("/api/queue-review/capped", {"max_claims": 5})]
-    )
+    assert requests == [
+        ("GET", "/api/claims/CLM-1001"),
+        (
+            "POST",
+            "/api/claims/CLM-1001/run"
+            if status == "waiting"
+            else "/claims/CLM-1001/resume",
+        ),
+    ]

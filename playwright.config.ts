@@ -4,6 +4,7 @@ const apiURL = "http://127.0.0.1:8011";
 const dashboardURL = "http://127.0.0.1:5181";
 export default defineConfig({
   testDir: "e2e",
+  workers: 1,
   outputDir: "e2e/test-results",
   reporter: "list",
   use: { baseURL: dashboardURL },

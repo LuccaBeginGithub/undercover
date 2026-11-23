@@ -37,7 +37,6 @@ def test_live_run(tmp_path, monkeypatch, connected_agent):
         assert result.json()["thread_id"]
         assert started.wait(5)
         assert client.post(BASE + "/run").status_code == 409
-        assert client.post("/api/queue-review").status_code == 409
         steps = client.get(BASE + "/activity").json()
         assert [s["message"] for s in steps] == [
             "Review started.",
@@ -104,13 +103,11 @@ def test_interrupted_run(tmp_path, monkeypatch):
     store.initialize()
     with store.database(write=True) as db:
         db.exec_driver_sql("INSERT INTO reviews VALUES ('CLM-1001', 'interrupted')")
-        db.exec_driver_sql("INSERT INTO queue_review VALUES (1, 'running', 25, 0, 0)")
         settlement.set_status(db, "CLM-1001", "in_progress")
     with TestClient(app) as client:
         assert client.get(BASE).json()["status"] == "in_progress"
-        assert client.get("/api/agent/work").json()["claims"] == [
-            {"claim_id": "CLM-1001", "thread_id": "interrupted"},
-        ]
+        ticket = client.post("/api/agent/claims/CLM-1001/work", json={"run_id": None})
+        assert ticket.json()["thread_id"] == "interrupted"
 
 
 def test_contract():

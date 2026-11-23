@@ -1,0 +1,281 @@
+"""Run membership, lifecycle and dashboard summaries."""
+
+import json
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import Connection, select, text
+
+from backend import agent_service, evaluations, metrics, schema, store
+
+router = APIRouter(prefix="/api")
+agent_router = APIRouter(prefix="/api/agent/runs")
+Concurrency = Annotated[int, Field(strict=True, ge=1, le=25)]
+
+
+class DispatchStart(BaseModel):
+    concurrency: Concurrency
+
+
+class EvaluationStart(DispatchStart):
+    dataset: Literal["evaluation", "held_out"]
+    tiny: bool
+
+
+class RunStart(DispatchStart):
+    dataset: Literal["queue", "evaluation", "held_out"]
+    tiny: bool
+
+
+class RegisterRun(RunStart):
+    run_id: str
+    model: str
+    reasoning_effort: str
+    skip_claims: list[str]
+
+
+class FinishRun(BaseModel):
+    stopped: bool
+
+
+def queue_candidates(db: Connection, excluded: set[str]) -> list[str]:
+    rows = db.execute(
+        text("""
+        SELECT c.id, c.evidence FROM claims c
+        LEFT JOIN evaluation_copies e ON e.claim_id=c.id
+        WHERE c.status IN ('waiting', 'in_progress') AND e.claim_id IS NULL
+    """)
+    )
+    ordered = sorted(
+        (json.loads(row.evidence).get("submitted_on", ""), row.id)
+        for row in rows
+        if row.id not in excluded
+    )
+    return [claim_id for _, claim_id in ordered]
+
+
+def active(db: Connection) -> bool:
+    runs = schema.runs
+    return (
+        db.scalar(select(runs.c.id).where(runs.c.status == "running").limit(1))
+        is not None
+    )
+
+
+def create(db: Connection, spec: RegisterRun) -> list[str]:
+    if active(db):
+        raise HTTPException(409, "A dispatch or evaluation is already running.")
+    db.execute(
+        schema.runs.insert().values(
+            id=spec.run_id,
+            dataset=spec.dataset,
+            tiny=int(spec.tiny),
+            concurrency=spec.concurrency,
+            model=spec.model,
+            reasoning_effort=spec.reasoning_effort,
+            status="running",
+            started_at=store.utc_now(),
+        )
+    )
+    ids = (
+        queue_candidates(db, set(spec.skip_claims))
+        if spec.dataset == "queue"
+        else evaluations.copies(db, spec.run_id, spec.dataset, spec.tiny)
+    )
+    if ids:
+        db.execute(
+            schema.run_claims.insert(),
+            [
+                dict(run_id=spec.run_id, claim_id=claim_id, position=index)
+                for index, claim_id in enumerate(ids)
+            ],
+        )
+    return ids
+
+
+def items(db: Connection, run_id: str) -> list[dict]:
+    totals = metrics.summarize(db, run_id)
+    rows = db.execute(
+        text("""
+        SELECT m.claim_id, COALESCE(m.final_status,c.status) AS status,
+            CASE WHEN m.final_status IS NULL THEN d.outcome
+                 ELSE m.final_outcome END AS outcome,
+            CASE WHEN m.final_status IS NULL THEN d.cents
+                 ELSE m.final_cents END AS cents,
+            d.reason
+        FROM swarm_run_claims m JOIN claims c ON c.id=m.claim_id
+        LEFT JOIN decisions d ON d.claim_id=m.claim_id
+        WHERE m.run_id=:run_id ORDER BY m.position
+    """),
+        {"run_id": run_id},
+    ).mappings()
+    return [
+        dict(
+            row,
+            **totals.get(
+                row["claim_id"],
+                {
+                    "cost": 0.0,
+                    "seconds": 0.0,
+                    "started_at": None,
+                    "missing_usage": 0,
+                },
+            ),
+        )
+        for row in rows
+    ]
+
+
+def details(db: Connection, run: dict) -> dict:
+    claims = items(db, run["id"])
+    outcomes = {
+        key: sum(row["outcome"] == key for row in claims)
+        for key in ("approve", "decline", "refer")
+    }
+    return {
+        **run,
+        "tiny": bool(run["tiny"]),
+        "items": claims,
+        "outcomes": outcomes,
+        "cost": sum(row["cost"] for row in claims),
+        "claim_seconds": sum(row["seconds"] for row in claims),
+        "seconds": metrics.seconds_between(
+            run["started_at"], run["finished_at"] or store.utc_now()
+        ),
+        "missing_usage": sum(row["missing_usage"] for row in claims),
+    }
+
+
+def finish(db: Connection, run_id: str, status: str) -> None:
+    table = schema.runs
+    changed = db.execute(
+        table.update()
+        .where(table.c.id == run_id, table.c.status == "running")
+        .values(status=status, finished_at=store.utc_now())
+    )
+    if not changed.rowcount:
+        return
+    members = schema.run_claims
+    rows = items(db, run_id)
+    for row in rows:
+        db.execute(
+            members.update()
+            .where(members.c.run_id == run_id, members.c.claim_id == row["claim_id"])
+            .values(
+                final_status=row["status"],
+                final_outcome=row["outcome"],
+                final_cents=row["cents"],
+            )
+        )
+
+
+@router.post("/dispatches", operation_id="start_dispatch", status_code=202)
+def start_dispatch(spec: DispatchStart) -> dict:
+    """Ask the agent service to start a claims dispatch."""
+    return agent_service.start(
+        dict(concurrency=spec.concurrency, dataset="queue", tiny=False)
+    )
+
+
+@router.get("/dispatches/latest", operation_id="read_latest_dispatch")
+def latest_dispatch() -> dict | None:
+    """Read the latest dispatch and its claim statuses."""
+    table = schema.runs
+    with store.database() as db:
+        run = (
+            db.execute(
+                select(table)
+                .where(table.c.dataset == "queue")
+                .order_by(table.c.started_at.desc())
+                .limit(1)
+            )
+            .mappings()
+            .first()
+        )
+        return details(db, dict(run)) if run is not None else None
+
+
+@router.post("/evaluations", operation_id="start_evaluation", status_code=202)
+def start_evaluation(spec: EvaluationStart) -> dict:
+    """Ask the agent service to evaluate one labelled dataset."""
+    return agent_service.start(spec.model_dump())
+
+
+@router.get("/evaluations", operation_id="list_evaluations")
+def list_evaluations() -> list[dict]:
+    """List evaluations and their scores, newest first."""
+    table = schema.runs
+    with store.database() as db:
+        rows = (
+            db.execute(
+                select(table)
+                .where(table.c.dataset != "queue")
+                .order_by(table.c.started_at.desc())
+            )
+            .mappings()
+            .all()
+        )
+        return [evaluation_result(db, dict(row), include_items=False) for row in rows]
+
+
+def evaluation_result(db: Connection, run: dict, *, include_items: bool) -> dict:
+    result = evaluations.score(db, details(db, run))
+    if not include_items:
+        result.pop("items")
+    return result
+
+
+@router.get("/evaluations/{run_id}", operation_id="read_evaluation")
+def read_evaluation(run_id: str) -> dict:
+    """Compare the agent and handler decisions for an evaluation."""
+    table = schema.runs
+    with store.database() as db:
+        row = (
+            db.execute(
+                select(table).where(table.c.id == run_id, table.c.dataset != "queue")
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            raise HTTPException(404, "Evaluation not found.")
+        return evaluation_result(db, dict(row), include_items=True)
+
+
+@agent_router.post("", operation_id="register_swarm_run")
+def register_run(spec: RegisterRun) -> dict:
+    """Create a run and save the claims assigned to it."""
+    with store.database(write=True) as db:
+        ids = create(db, spec)
+    return {"id": spec.run_id, "claims": ids}
+
+
+@agent_router.post("/{run_id}/finish", operation_id="finish_swarm_run")
+def finish_run(run_id: str, outcome: FinishRun) -> dict:
+    """Capture the final claim states for this run."""
+    with store.database(write=True) as db:
+        finish(db, run_id, "stopped" if outcome.stopped else "finished")
+    return {"id": run_id}
+
+
+@agent_router.post("/stop-running", operation_id="stop_interrupted_runs")
+def stop_running() -> dict:
+    """Mark runs left active by the previous service as stopped."""
+    with store.database(write=True) as db:
+        table = schema.runs
+        rows = db.execute(
+            select(table.c.id, table.c.dataset).where(table.c.status == "running")
+        ).all()
+        for row in rows:
+            finish(db, row.id, "stopped")
+        pending = db.scalars(
+            select(schema.evaluation_copies.c.run_id)
+            .join(
+                schema.reviews,
+                schema.reviews.c.claim_id == schema.evaluation_copies.c.claim_id,
+            )
+            .distinct()
+        ).all()
+        evaluations = set(pending) | {row.id for row in rows if row.dataset != "queue"}
+    return {"stopped": len(rows), "evaluations": sorted(evaluations)}

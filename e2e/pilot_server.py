@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import uvicorn
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
 from agent import main as agent
@@ -24,31 +24,8 @@ class PilotModel(BaseChatModel):
     def bind_tools(self, tools, **kwargs):
         return self
 
-    def queue_step(self, messages):
-        replies = [m for m in messages if isinstance(m, ToolMessage)]
-        if not replies:
-            return "list_waiting", {}
-        listing = json.loads(replies[0].content)
-        chosen = [row["claim_id"] for row in listing["waiting"][: listing["target"]]]
-        if replies[-1].name == "list_waiting":
-            return "write_todos", {"claim_ids": chosen}
-        if replies[-1].name == "check_remaining":
-            return None, {}
-        finished = {json.loads(m.content).get("claim_id") for m in replies[2:]}
-        remaining = [claim_id for claim_id in chosen if claim_id not in finished]
-        if remaining:
-            return "work_claim", {"claim_id": remaining[0]}
-        return "check_remaining", {}
-
     def _generate(self, messages, **kwargs):
-        if any(
-            isinstance(m, SystemMessage)
-            and "Run the UnderCover claims queue" in str(m.content)
-            for m in messages
-        ):
-            name, args = self.queue_step(messages)
-        else:
-            name, args = self.claim_step(messages)
+        name, args = self.claim_step(messages)
         tools = [{"id": str(uuid4()), "name": name, "args": args}] if name else []
         reply = AIMessage(content="" if tools else "Review complete.", tool_calls=tools)
         return ChatResult(generations=[ChatGeneration(message=reply)])
