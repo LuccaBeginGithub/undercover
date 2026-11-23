@@ -14,7 +14,7 @@ npm run dev
 
 Open [the claims queue](http://localhost:5173) or [the API documentation](http://127.0.0.1:8000/docs).
 
-Set `OPENROUTER_API_KEY` in `.env`. The default is `deepseek/deepseek-v4.1-flash-1017` at low reasoning effort. Set `MODEL_NAME` for another tool-capable OpenRouter model. Set the Langfuse public key, secret key and base URL to record each claim attempt in a session. Dispatch and evaluation work includes the run ID as a trace tag.
+Set `OPENROUTER_API_KEY` in `.env`. The default is `deepseek/deepseek-v4.1-flash-1017` at low reasoning effort. Set `MODEL_NAME` in the project’s `.env` to select a tool-capable OpenRouter model. An empty or missing entry uses DeepSeek. Set the Langfuse public key, secret key and base URL to record each claim attempt in a session. Dispatch and evaluation work includes the run ID as a trace tag.
 
 Use the Supabase session pooler URI in `DATABASE_URL` for the `undercover` schema. With `DATABASE_URL` unset, the stack uses `undercover.sqlite3`. Use `UNDERCOVER_DB` to select another SQLite file. The agent service defaults to `http://127.0.0.1:8002` and can be configured through `UNDERCOVER_AGENT`.
 
@@ -38,19 +38,27 @@ Choose the evaluation set or held-out set, the full set or its five tiny claims,
 
 ## Verification results
 
-The November 23 hosted trial used an explicit `openai/gpt-6-luna` override. Hosted swarm results for the DeepSeek default are still pending. After one Supabase reseed, the three-agent dispatch began CLM-1001, CLM-1008 and CLM-1011. Each had at least nine checkpoints when the agent was killed. On restart, the dashboard marked the run stopped.
+### DeepSeek replay
 
-The 25-agent dispatch reused all three thread IDs and began all 25 claims within 4.74 seconds of the first start. The run took 42.69 seconds, compared with 711.14 seconds of aggregate claim work. Each claim exhausted its transient retries and remained in progress. There were no decisions or payments. The first run ended before any claim finished, so this trial could not compare completed claim time at three and 25 agents. The five-second live sign-off target remains open.
+The development agent read `MODEL_NAME` from the project's `.env` and recorded `deepseek/deepseek-v4.1-flash-1017` at low reasoning effort. After one reseed, the three-agent dispatch finished CLM-1001 in 30.72 seconds. The agent was killed while CLM-1008 and CLM-1011 had 12 and eight checkpoints, respectively. The restarted service marked the original run stopped.
 
-The Supabase connector could not refresh its OAuth token. A direct query through the configured session pooler sampled a peak of 10 connections for the `postgres` user during the dispatch, including the verification connection.
+The 25-agent dispatch started all 24 eligible claims within 4.71 seconds of the first start. It finished in 135.83 seconds with 2,353.67 seconds of aggregate claim work and $0.03506 in model cost. It recorded 13 approvals, five declines and six referrals. Both interrupted claims resumed on their original threads and each received one decision. There were no duplicate decisions or payments. The dispatch ID was `97663c71-3c24-4364-bc14-03fe5d0e918f`.
 
-The full evaluation at 25 agents and the held-out tiny evaluation at five agents both appeared on the scoreboard. The queue stayed at 25 in-progress claims. Provider rate limits exhausted the retries in both evaluations. The scoreboard applied the referral rule for undecided claims. The resulting accuracy figures measure that fallback.
+The 22 claims started fresh at 25 agents averaged 104.86 seconds of work. The only completed three-agent claim took 30.72 seconds, so differences in claim complexity could also affect the comparison. Langfuse showed average tool-node time of 44.24 seconds for fresh claims at 25 agents, compared with 6.07 seconds for the completed three-agent claim. The average model-node time was 47.38 seconds, including 16.16 seconds in OpenRouter calls, compared with 12.92 seconds and 7.51 seconds at three agents. The spans point to time in tool calls and model-node work outside the provider calls under load. They do not directly measure connection wait time.
+
+Playwright measured 4.86 seconds from clicking sign-off to seeing payment for CLM-1003 after the dispatch. During the active dispatch, CLM-1008 took 15.98 seconds, including 5.88 seconds for the sign-off HTTP request. Both showed Dana Whitfield and the saved sign-off time, with one payment each. The five-second target remains open during active dispatch.
+
+Direct read-only SQL sampled a peak of 11 connections for the `postgres` user, including the verification connection. All 24 eligible claims finished. The service logged OpenRouter connection errors during the replay and recovered on retry. The Supabase connector's OAuth metadata discovery failed. The Langfuse Observations API found 748 tagged observations across 29 claim attempt sessions in a sample during the dispatch. A query after completion found sessions for all 24 eligible claims.
+
+Both DeepSeek evaluations appeared on the scoreboard with all measures. The queue stayed at 24 decided and one awaiting sign-off. The held-out comparison page displayed all five copies.
 
 | Evaluation | Claims | Decision accuracy | Accuracy | Mistake cost | Straight-through rate | Model cost per claim | Time per claim | Run time |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Evaluation set, full | 25 | 24% | 24% | $950.00 | 0% | $0.000252 | 31.75 s | 51.26 s |
-| Held-out set, tiny | 5 | 20% | 20% | $200.00 | 0% | $0.000662 | 26.50 s | 35.56 s |
+| Evaluation set, full | 25 | 100% | 100% | $0.00 | 76% | $0.001687 | 117.70 s | 156.30 s |
+| Held-out set, tiny | 5 | 100% | 100% | $0.00 | 80% | $0.001552 | 36.70 s | 46.34 s |
 
-The first hosted dispatch traces inherited the dispatcher callback context, so Langfuse could not find the 25-agent dispatch by tag. After separating the contexts, the Langfuse Observations API returned four tagged observations across two independent scripted claim sessions. The real-model tag check remains open.
+### Earlier trial
 
-On macOS, the full offline check passed with 54 Python tests, six dashboard tests and seven Playwright tests. A follow-up Python check passed all 60 tests after adding scoring cases for the payout tolerance and mistake penalties.
+The original swarm trial explicitly used `openai/gpt-6-luna`. Provider rate limits exhausted retries and prevented live decisions in that trial. The DeepSeek replay replaces it as the current verification result.
+
+On macOS, the full offline check passed with 60 Python tests, six dashboard tests and seven Playwright tests. The model test covers a conflicting shell value, an empty or missing setting, and an explicit model in the project file.

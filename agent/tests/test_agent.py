@@ -165,18 +165,23 @@ def test_run(tmp_path, monkeypatch, case):
         assert saved["payment"] is None
 
 
-def test_model_name(monkeypatch):
+def test_model_name(monkeypatch, tmp_path):
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
-    monkeypatch.delenv("MODEL_NAME", raising=False)
+    monkeypatch.setenv("MODEL_NAME", "shell-model")
+    monkeypatch.delenv("PYTHON_DOTENV_DISABLED")
+    model_env = tmp_path / ".env"
+    monkeypatch.setattr(main, "MODEL_ENV_PATH", model_env)
     default = main.model()
     assert default.model_name == "deepseek/deepseek-v4.1-flash-1017"
     assert default.reasoning_effort == "low"
     assert default.openai_api_base == main.OPENROUTER_BASE_URL
-    monkeypatch.setenv("MODEL_NAME", "")
+    model_env.write_text('MODEL_NAME="  "\n', encoding="utf-8")
     assert main.model().model_name == default.model_name
-    monkeypatch.setenv("MODEL_NAME", "openrouter/free")
+    model_env.write_text("MODEL_NAME=openrouter/free\n", encoding="utf-8")
     assert main.model().model_name == "openrouter/free"
     assert main.model().reasoning_effort is None
+    monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
+    assert main.model().model_name == default.model_name
 
 
 @pytest.mark.parametrize(

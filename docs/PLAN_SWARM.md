@@ -6,7 +6,7 @@ This plan follows the [swarm brief](SWARM.md). It builds on the durable claim gr
 
 ## Phase 1. Record model cost and claim working time
 
-Use DeepSeek V4.1 Flash (`deepseek/deepseek-v4.1-flash-1017`) at low reasoning effort as the default. Record OpenRouter's reported token usage and cost for every model reply through a backend operation. Associate records with the current dispatch or evaluation when present, and preserve failed attempts. Measure claim work time from execution start to finish, excluding sign-off waits. Add run tags to Langfuse metadata while keeping each claim's existing session.
+Use DeepSeek V4.1 Flash (`deepseek/deepseek-v4.1-flash-1017`) at low reasoning effort when the project’s `.env` has no model configured. A nonblank `MODEL_NAME` in `.env` takes priority. Record OpenRouter's reported token usage and cost for every model reply through a backend operation. Associate records with the current dispatch or evaluation when present, and preserve failed attempts. Measure claim work time from execution start to finish, excluding sign-off waits. Add run tags to Langfuse metadata while keeping each claim's existing session.
 
 - [x] Stub model responses verify reported cost and token usage are recorded with claim, attempt and optional run ID. Missing provider usage is handled explicitly.
 - [x] Tests verify elapsed working time excludes time spent waiting for sign-off, and failed attempts remain included in their run totals.
@@ -58,13 +58,11 @@ Add the Scoreboard page with evaluations newest first and all measures from the 
 Update `docs/SPEC.md` queue and visibility sections while preserving Rules. Update `docs/TECH_STACK.md`, `docs/PROCESS.md`, `docs/CODE_STANDARDS.md` rules 10 and 13, and `docs/STATUS.md`. Keep Windows commands portable. Replace the earlier five-claim real-model trial with the dispatch and evaluation runs below.
 
 - [x] With service credentials unset, `npm run check` exits 0. Coverage remains at or above current thresholds and Playwright uses isolated scripted services.
-- [ ] After one Supabase reseed, start a dispatch at N=3, stop and restart the agent service, then start at N=25. Verify previously started claims resume with the same attempts, remaining claims start concurrently, and no claim duplicates a decision or payment.
+- [x] After one Supabase reseed, start a dispatch at N=3, stop and restart the agent service, then start at N=25. Verify previously started claims resume with the same attempts, remaining claims start concurrently, and no claim duplicates a decision or payment.
 - [ ] Confirm sign-off payments display within five seconds. Compare per-claim start times and durations at both concurrency levels and report any slowdown and its cause.
-- [ ] During the dispatch, sample Supabase `pg_stat_activity` for `usename='postgres'` and verify no more than 12 connections. Verify no claim fails from connection exhaustion while each process stays capped at four.
+- [x] During the dispatch, sample Supabase `pg_stat_activity` for `usename='postgres'` and verify no more than 12 connections. Verify no claim fails from connection exhaustion while each process stays capped at four.
 - [x] Run the full evaluation set at N=25 and the five-claim held-out `tiny` set at N=5. Verify both appear on the scoreboard and queue counts remain unchanged.
-- [ ] Query Langfuse and verify claims from the N=25 dispatch share its run tag while retaining separate claim sessions.
+- [x] Query Langfuse and verify claims from the N=25 dispatch share its run tag while retaining separate claim sessions.
 - [ ] Update `docs/STATUS.md` with actual checks, restart, performance, connection, evaluation and tracing results. Commit each implementation phase through the pre-commit hook.
 
-The full offline suite and the two scripted browser flows are green. The hosted run verified restart and thread reuse, and both evaluations preserved the live queue. Provider rate limits prevented live decisions, payout timing and a completed-claim comparison across concurrency settings. Direct SQL observed ten connections while the Supabase connector's OAuth refresh failed. The hosted Langfuse tag criterion remains open after the trace context fix, which was verified in two scripted sessions. See [the verification results](STATUS.md#verification-results).
-
-The implementation phases are grouped into one local commit with the pre-commit hook.
+The DeepSeek replay verified restart and original thread reuse, recorded decisions for all 25 queue claims across the two dispatches, and found the 25-agent run by its Langfuse tag. Direct SQL sampled 11 Postgres connections after the Supabase connector's OAuth discovery failed. The post-dispatch sign-off was visible in 4.86 seconds. A concurrent sign-off took 15.98 seconds, so the timing criterion remains open for active dispatches. The implementation phases were grouped into one local commit. See [the verification results](STATUS.md#verification-results).

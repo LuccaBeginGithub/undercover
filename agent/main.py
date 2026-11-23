@@ -3,8 +3,10 @@
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 import httpx
+from dotenv import dotenv_values
 from langchain_core.language_models import BaseChatModel
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -16,6 +18,7 @@ from agent.tracing import claim_config
 BACKEND_URL = "http://127.0.0.1:8000"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1017"
+MODEL_ENV_PATH = Path(__file__).resolve().parents[1] / ".env"
 
 
 @dataclass(frozen=True)
@@ -34,7 +37,10 @@ def backend() -> httpx.Client:
 
 
 def model_settings() -> tuple[str, str]:
-    name = os.getenv("MODEL_NAME") or DEFAULT_MODEL
+    configured = None
+    if os.getenv("PYTHON_DOTENV_DISABLED") != "1":
+        configured = dotenv_values(MODEL_ENV_PATH, interpolate=False).get("MODEL_NAME")
+    name = (configured or "").strip() or DEFAULT_MODEL
     return name, "low" if name == DEFAULT_MODEL else "default"
 
 
