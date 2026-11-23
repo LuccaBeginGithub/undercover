@@ -6,7 +6,7 @@ This plan follows the [swarm brief](SWARM.md). It builds on the durable claim gr
 
 ## Phase 1. Record model cost and claim working time
 
-Set the default model and reasoning effort from the brief. Record OpenRouter's reported token usage and cost for every model reply through a backend operation. Associate records with the current dispatch or evaluation when present, and preserve failed attempts. Measure claim work time from execution start to finish, excluding sign-off waits. Add run tags to Langfuse metadata while keeping each claim's existing session.
+Use DeepSeek V4.1 Flash (`deepseek/deepseek-v4.1-flash-1017`) at low reasoning effort as the default. Record OpenRouter's reported token usage and cost for every model reply through a backend operation. Associate records with the current dispatch or evaluation when present, and preserve failed attempts. Measure claim work time from execution start to finish, excluding sign-off waits. Add run tags to Langfuse metadata while keeping each claim's existing session.
 
 - [x] Stub model responses verify reported cost and token usage are recorded with claim, attempt and optional run ID. Missing provider usage is handled explicitly.
 - [x] Tests verify elapsed working time excludes time spent waiting for sign-off, and failed attempts remain included in their run totals.

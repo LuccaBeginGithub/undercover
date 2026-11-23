@@ -15,7 +15,7 @@ from agent.tracing import claim_config
 
 BACKEND_URL = "http://127.0.0.1:8000"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-DEFAULT_MODEL = "openai/gpt-6-luna"
+DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1017"
 
 
 @dataclass(frozen=True)

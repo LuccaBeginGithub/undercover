@@ -14,7 +14,7 @@ npm run dev
 
 Open [the claims queue](http://localhost:5173) or [the API documentation](http://127.0.0.1:8000/docs).
 
-Set `OPENROUTER_API_KEY` in `.env`. The default is `openai/gpt-6-luna` at low reasoning effort. Set `MODEL_NAME` for another tool-capable OpenRouter model. Set the Langfuse public key, secret key and base URL to record each claim attempt in a session. Dispatch and evaluation work includes the run ID as a trace tag.
+Set `OPENROUTER_API_KEY` in `.env`. The default is `deepseek/deepseek-v4.1-flash-1017` at low reasoning effort. Set `MODEL_NAME` for another tool-capable OpenRouter model. Set the Langfuse public key, secret key and base URL to record each claim attempt in a session. Dispatch and evaluation work includes the run ID as a trace tag.
 
 Use the Supabase session pooler URI in `DATABASE_URL` for the `undercover` schema. With `DATABASE_URL` unset, the stack uses `undercover.sqlite3`. Use `UNDERCOVER_DB` to select another SQLite file. The agent service defaults to `http://127.0.0.1:8002` and can be configured through `UNDERCOVER_AGENT`.
 
@@ -38,7 +38,7 @@ Choose the evaluation set or held-out set, the full set or its five tiny claims,
 
 ## Verification results
 
-The hosted trial used `openai/gpt-6-luna` on November 23. After one Supabase reseed, the three-agent dispatch began CLM-1001, CLM-1008 and CLM-1011. Each had at least nine checkpoints when the agent was killed. On restart, the dashboard marked the run stopped.
+The November 23 hosted trial used an explicit `openai/gpt-6-luna` override. Hosted swarm results for the DeepSeek default are still pending. After one Supabase reseed, the three-agent dispatch began CLM-1001, CLM-1008 and CLM-1011. Each had at least nine checkpoints when the agent was killed. On restart, the dashboard marked the run stopped.
 
 The 25-agent dispatch reused all three thread IDs and began all 25 claims within 4.74 seconds of the first start. The run took 42.69 seconds, compared with 711.14 seconds of aggregate claim work. Each claim exhausted its transient retries and remained in progress. There were no decisions or payments. The first run ended before any claim finished, so this trial could not compare completed claim time at three and 25 agents. The five-second live sign-off target remains open.
 
