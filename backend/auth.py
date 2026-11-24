@@ -1,6 +1,7 @@
 """Resolve a verified Supabase session to an UnderCover handler."""
 
 import os
+import time
 from functools import cache
 from typing import Annotated
 
@@ -14,6 +15,7 @@ from backend import store
 
 router = APIRouter(prefix="/api")
 bearer = HTTPBearer(auto_error=False)
+ISSUED_AT_SKEW_SECONDS = 5
 
 
 class Handler(BaseModel):
@@ -60,8 +62,12 @@ def current_handler(
             algorithms=["ES256", "RS256"],
             audience="authenticated",
             issuer=issuer,
-            options={"require": ["exp", "sub", "email"]},
+            options={"require": ["exp", "sub", "email", "iat"], "verify_iat": False},
         )
+        issued = claims["iat"]
+        if not isinstance(issued, int) or issued > time.time() + ISSUED_AT_SKEW_SECONDS:
+            msg = "The token was issued in the future."
+            raise jwt.ImmatureSignatureError(msg)
     except jwt.PyJWKClientConnectionError as exc:
         raise HTTPException(503, "Cannot reach handler sign-in. Try again.") from exc
     except jwt.PyJWTError as exc:

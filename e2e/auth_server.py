@@ -22,10 +22,10 @@ app.add_middleware(
 )
 
 
-def token(email: str, expires: int = 3600) -> str:
+def token(email: str, expires: int = 3600, issued_offset: int = 0) -> str:
     return jwt.encode(
         dict(iss=ISSUER, sub=email, email=email, aud="authenticated",
-             exp=int(time.time()) + expires),
+             exp=int(time.time()) + expires, iat=int(time.time()) + issued_offset),
         KEY,
         algorithm="ES256",
         headers={"kid": "local"},

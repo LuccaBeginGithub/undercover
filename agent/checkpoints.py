@@ -11,7 +11,7 @@ from psycopg import Connection
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import ConnectionPool
 
-from backend.store import sqlite_path
+from backend.store import POSTGRES_CONNECT_ARGS, sqlite_path
 
 
 @contextmanager
@@ -32,7 +32,7 @@ def saver_factory() -> Iterator[Callable[[], BaseCheckpointSaver]]:
             "autocommit": True,
             "prepare_threshold": 0,
             "row_factory": dict_row,
-            "options": "-c search_path=undercover -c timezone=UTC",
+            **POSTGRES_CONNECT_ARGS,
         },
     ) as pool:
         with pool.connection() as connection, connection.transaction():

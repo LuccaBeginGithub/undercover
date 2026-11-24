@@ -1,4 +1,5 @@
 import json
+from decimal import Decimal
 from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,7 +10,16 @@ from fastapi.testclient import TestClient
 from openrouter.components import DecisionsResponse
 
 from agent import improver, main, model_choice, service
-from backend import judge, round_api, round_store, schema, store, version_scores
+from agent.improver_client import ImproverClient
+from backend import (
+    evaluation_costs,
+    judge,
+    round_api,
+    round_store,
+    schema,
+    store,
+    version_scores,
+)
 from backend.main import app
 
 LAB = import_module("e2e.auth_server")
@@ -163,8 +173,28 @@ def test_budget_stops_a_run_and_prevents_claim_start(client):
         ).status_code
         == 200
     )
-    claim_id = client.get("/api/evaluations/cutoff").json()["items"][0]["claim_id"]
-    assert client.post(ROUND + "/cost", json={"cost": "0.50"}).status_code == 200
+    items = client.get("/api/evaluations/cutoff").json()["items"]
+    first, claim_id = (item["claim_id"] for item in items[:2])
+    ticket = client.post(
+        f"/api/agent/claims/{first}/work", json={"run_id": "cutoff"}
+    ).json()
+    client.put(
+        f"/api/agent/work-slices/{ticket['work_id']}/calls/1",
+        json={
+            "input_tokens": 200,
+            "output_tokens": 10,
+            "total_tokens": 210,
+            "cost": "0.20",
+        },
+    ).raise_for_status()
+    with store.database(write=True) as db:
+        db.execute(
+            schema.grades.insert().values(
+                claim_id=first, value=json.dumps(judge.empty(cost=0.09))
+            )
+        )
+    client.post(ROUND + "/cost", json={"cost": "0.21"}).raise_for_status()
+    assert client.get(ROUND + "/status").json()["cost"] == 0.50
     assert (
         client.post(
             f"/api/agent/claims/{claim_id}/work", json={"run_id": "cutoff"}
@@ -176,6 +206,16 @@ def test_budget_stops_a_run_and_prevents_claim_start(client):
     ]
     assert client.get("/api/evaluations/cutoff").json()["status"] == "stopped"
     assert client.get(ROUND + "/results").json()["held_out_scores"] == {}
+    with store.database(write=True) as db:
+        assert evaluation_costs.high_costs(db) == {}
+        db.execute(
+            schema.runs.update()
+            .where(schema.runs.c.id == "cutoff")
+            .values(status="finished")
+        )
+        assert evaluation_costs.high_costs(db) == {
+            model_choice.DEFAULT_MODEL: Decimal("0.29") / 25
+        }
 
 
 def test_round_proposal_resume_and_service_guard(client, connected_agent, monkeypatch):
@@ -194,6 +234,23 @@ def test_round_proposal_resume_and_service_guard(client, connected_agent, monkey
         worker.run_worker.submit(lambda: None).result(timeout=6)
         view = client.get("/api/improvement").json()["rounds"][0]
         assert view["status"] == "waiting_change"
+        worker.running = "An improvement round"
+        for dataset in ("queue", "held_out"):
+            response = agent.post(
+                "/runs", json={"dataset": dataset, "concurrency": 1, "tiny": False}
+            )
+            assert response.status_code == 409
+            assert "An improvement round" in response.json()["detail"]
+        worker.running = None
+        with monkeypatch.context() as patch:
+            patch.setattr(worker, "execute", lambda *_args, **_kwargs: True)
+            assert (
+                agent.post(
+                    "/runs", json={"dataset": "queue", "concurrency": 1, "tiny": False}
+                ).status_code
+                == 202
+            )
+            worker.run_worker.submit(lambda: None).result(timeout=6)
         worker.running = "A dispatch"
         denied = agent.post(
             f"/improvement/{round_id}/review",
@@ -227,6 +284,12 @@ def test_round_proposal_resume_and_service_guard(client, connected_agent, monkey
         assert view["proposal"]["args"]["reason"] == "Revised general rule."
         assert not view["reviews"][0]["approved"]
         assert view["reviews"][0]["handler_id"] == "HND-01"
+        client.post(f"/api/improvement/{round_id}/stop").raise_for_status()
+        store.initialize(reset=True)
+        fresh = client.post("/api/improvement")
+        assert fresh.status_code == 202
+        assert fresh.json()["id"] != round_id
+        worker.run_worker.submit(lambda: None).result(timeout=6)
 
 
 def test_scores_and_promotion_rule(client):
@@ -400,3 +463,34 @@ def test_judge_outage_leaves_decided_claim_ungraded(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "offline-test")
     monkeypatch.setattr(judge, "grade", unavailable)
     assert judge.grade_one({"outcome": "approve"}) == judge.empty()
+
+
+def test_start_timeout_tells_the_handler_to_check_the_round(client, monkeypatch):
+    def delayed(*_args, **_kwargs):
+        msg = "Response timed out"
+        raise httpx.ReadTimeout(msg)
+
+    monkeypatch.setattr(round_api.httpx, "post", delayed)
+    result = client.post("/api/improvement")
+    assert result.status_code == 504
+    assert "Check the round" in result.json()["detail"]
+
+
+def test_budget_preflight_retries_a_transport_timeout():
+    calls = []
+
+    def slow_first(request):
+        calls.append(request.url.path)
+        if len(calls) == 1:
+            msg = "Budget preflight timed out"
+            raise httpx.ReadTimeout(msg, request=request)
+        return httpx.Response(200, json={"estimate": 0.05})
+
+    with httpx.Client(
+        base_url="http://improver", transport=httpx.MockTransport(slow_first)
+    ) as client:
+        assert ImproverClient(client, "round-test").allowed(
+            "check-budget",
+            {"version": 1, "dataset": "evaluation"},
+        )
+    assert calls == [ROUND + "/check-budget"] * 2

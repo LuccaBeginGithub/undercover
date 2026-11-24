@@ -41,3 +41,16 @@ def test_requires_valid_handler(tmp_path, monkeypatch):
                     ).status_code
                     == 403
                 )
+
+
+def test_recent_host_clock_skew_preserves_expiration_validation(tmp_path, monkeypatch):
+    monkeypatch.setenv("UNDERCOVER_DB", str(tmp_path / "clock.db"))
+    with TestClient(app, headers={}) as client:
+        for offset, expected in [(2, 200), (30, 401)]:
+            token = fixture.token(
+                "dana.whitfield@undercover.example", issued_offset=offset
+            )
+            result = client.get(
+                "/api/session", headers={"Authorization": "Bearer " + token}
+            )
+            assert result.status_code == expected

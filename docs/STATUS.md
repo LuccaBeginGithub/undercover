@@ -73,7 +73,7 @@ On macOS, the full offline check passed with 60 Python tests, six dashboard test
 
 ### Improve verification
 
-The offline suite passed 71 Python tests, 12 dashboard tests and nine Playwright tests in a temporary copy without an `.env` file. It used scripted models, a local Supabase Auth stand-in, a local Jev stand-in and isolated SQLite. All nine browser tests passed, including sign-in, proposal rejection and approval, recipe approval, settings and theme persistence. The Python suite also covers timeout and grading gaps, version promotion, approval limits and budget cutoff.
+The offline suite passed 74 Python tests, 12 dashboard tests and nine Playwright tests in a temporary copy without an `.env` file. It used scripted models, a local Supabase Auth stand-in, a local Jev stand-in and isolated SQLite. All nine browser tests passed, including sign-in, proposal rejection and approval, recipe approval, settings and theme persistence. The Python suite also covers timeout and grading gaps, version promotion, approval limits and budget cutoff.
 
 Dana and Marcus authenticated against hosted Supabase. After one reseed Dana started the first round through the dashboard, rejected its first proposal and approved the revision. All three baseline evaluations used `deepseek/deepseek-v4.1-flash-1017` from `.env`. Each returned 25 decisions and 25 Jev grades.
 
@@ -86,3 +86,15 @@ Dana and Marcus authenticated against hosted Supabase. After one reseed Dana sta
 The second held-out run was 4 percentage points lower in accuracy, 0.1996 lower in grade, 15.12% higher in model cost per claim and 7.78% faster per claim. The accuracy difference was within the 10-point noise and tolerance. The grade change exceeded both 0.15 thresholds. Cost moved just beyond 15% noise and stayed within 100% tolerance. Time moved within 15% noise and 25% tolerance.
 
 The live baseline cost $0.142810, including Jev. The baseline evaluations each took about 7.5 to 8.6 minutes wall time. The first candidate scored 100% on the evaluation set, with 25 decisions, 23 graded reasons and an average grade of 1.7322. The held-out comparison determines its verdict. Langfuse returned the first round's improver session and evaluation observations carrying both the round and run tags. The remaining live checks are tracked in [the Improve plan](PLAN_IMPROVE.md).
+
+Round one completed with the revised claim configuration rolled back and its recipe approved. Version 2 improved average held-out accuracy from 94% to 98% and average grade from 1.7582 to 1.8263. Model cost per claim rose from $0.001727 to $0.002310. Time per claim rose from 344.12 to 618.60 seconds, outside the 25% tolerance. Version 1 stayed current. Round spend was $0.313218. The second round was saved after the browser's first start request timed out and reused version 1's completed baseline.
+
+Dana approved round two's configuration proposal. That round stopped during evaluation setup and recorded $0.001053 of improver cost. It had no candidate evaluation or verdict. Langfuse returned 18 observations in its improver session. The evaluation preflight now reads aggregate costs and retries one transport failure. The scripted suite covers proposal approval through candidate evaluation and recipe approval.
+
+The N=25 dispatch saved four decisions before the backend's four database slots became unavailable. A separate connection could still read Supabase. The local services restarted on the same database with bounded connection and statement times and TCP keepalives. Startup recorded the interrupted dispatch as stopped, and unfinished claims remained eligible to resume.
+
+The resumed N=25 dispatch finished the remaining 21 claims in 145.42 seconds. Across the two dispatch records all 25 claims received decisions. The stopped dispatch cost $0.032288 and the resumed dispatch cost $0.022498.
+
+Supabase issued some tokens one to two seconds ahead of the backend clock. The backend now accepts up to five seconds of skew on the issued-at timestamp and checks expiration strictly. With that fix loaded, the browser verified both hosted sessions. Marcus received 403 on sign-off and settings updates. Dana signed off CLM-1008 and saw its $2,240.00 simulated payment after 9.7 seconds. A direct database read found exactly one payment for the claim. Two other payouts are still held.
+
+Recorded spend was $0.369057 across the two rounds and the interrupted and resumed dispatch. Light and dark dashboard screenshots were reviewed, and the sign-in form fit at 390 and 1440 pixels. Round two's candidate evaluation and verdict remain open for live verification.

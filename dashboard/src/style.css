@@ -783,3 +783,11 @@ dialog::backdrop {
 .settings-save {
   justify-self: end;
 }
+
+.score-table th {
+  white-space: normal;
+}
+.score-table td,
+.score-table th {
+  padding-inline: 0.75rem;
+}

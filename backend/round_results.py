@@ -6,20 +6,18 @@ from fastapi import HTTPException
 from sqlalchemy import Connection, func, select
 
 from agent.model_choice import select_model
-from backend import configuration, round_store, runs, schema, version_scores
+from backend import configuration, evaluation_costs, round_store, schema, version_scores
 
 
 def status(db: Connection, record: dict) -> dict:
     baseline = record["baseline"]
-    evaluation = version_scores.evaluations(db, baseline, "evaluation")
-    held = version_scores.evaluations(db, baseline, "held_out")
     return {
         **round_store.present(db, record),
         "configuration": configuration.version(db, schema.config_versions, baseline),
         "recipe": configuration.version(
             db, schema.recipe_versions, record["recipe_version"]
         )["recipe"],
-        "baseline_runs": {"evaluation": len(evaluation), "held_out": len(held)},
+        "baseline_runs": version_scores.counts(db, baseline),
     }
 
 
@@ -61,20 +59,7 @@ def estimate(db: Connection, record: dict, version: int, dataset: str) -> Decima
     if version not in (record["baseline"], record["candidate"]):
         raise HTTPException(422, "The version is outside this round.")
     model = select_model()
-    table = schema.runs
-    prior = db.execute(
-        select(table).where(table.c.dataset != "queue", table.c.status == "finished")
-    ).mappings()
-    per_model: dict[str, Decimal] = {}
-    for row in prior:
-        result = runs.evaluation_result(db, dict(row), include_items=True)
-        claims = result["items"]
-        if not claims:
-            continue
-        per_claim = Decimal(str((result["cost"] + result["judge_cost"]) / len(claims)))
-        per_model[row["model"]] = max(
-            per_model.get(row["model"], Decimal(0)), per_claim
-        )
+    per_model = evaluation_costs.high_costs(db)
     prices = record["models"]
     if model in per_model:
         cost = per_model[model]

@@ -23,7 +23,10 @@ class ImproverClient:
 
     def allowed(self, action: str, data: dict) -> bool:
         try:
-            self.request(action, data)
+            try:
+                self.request(action, data)
+            except httpx.TransportError:
+                self.request(action, data)
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code in (409, 422):
                 return False

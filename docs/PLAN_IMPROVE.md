@@ -42,9 +42,9 @@ Add the improver as a separate LangChain agent and client module. It reads only 
 - [x] Tests verify the improver's `read_results` includes evaluation-set handler reasons and held-out scores only, never held-out answers, and the claim-agent client still cannot read scores or handler decisions.
 - [x] Tests with a stub model verify improver calls use `.env` `MODEL_NAME` when set and otherwise DeepSeek V4.1 Flash; parallel tool calls are disabled and per-round call limits are enforced.
 - [x] Tests verify proposals change no active configuration before approval, rejection reasons return to the improver, disallowed models return for revision, and handler identity is recorded before resuming an approval or rejection.
-- [ ] Tests verify improver and judge costs count toward the round limit, an unaffordable evaluation is refused, a cut-short evaluation is stopped, and a stopped round cannot add work or change the current version. A round holds its starting settings if global settings change mid-round.
-- [ ] Restart tests verify a round waiting for approval resumes on its saved thread, round IDs do not collide after reseed, a stop before verdict preserves the current version, and a stop after verdict preserves the verdict's result.
-- [ ] Service tests verify dispatches and evaluations are refused while improver work is active, improver evaluations can run within their own round, and dispatches can run while a round waits for handler approval.
+- [x] Tests verify improver and judge costs count toward the round limit, an unaffordable evaluation is refused, a cut-short evaluation is stopped, and a stopped round cannot add work or change the current version. A round holds its starting settings if global settings change mid-round.
+- [x] Restart tests verify a round waiting for approval resumes on its saved thread, round IDs do not collide after reseed, a stop before verdict preserves the current version, and a stop after verdict preserves the verdict's result.
+- [x] Service tests verify dispatches and evaluations are refused while improver work is active, improver evaluations can run within their own round, and dispatches can run while a round waits for handler approval.
 - [x] Dashboard tests cover live round progress, rounds newest first, proposal diffs and approval controls, rejection reason entry, scores before and after, verdict, cost, version chart and recipe history. Playwright signs in and approves a test proposal that completes through the API.
 - [x] `npm run check:python` and `npm run check:ts` pass with stub model, judge and Auth services.
 
@@ -52,9 +52,13 @@ Add the improver as a separate LangChain agent and client module. It reads only 
 
 Bring the existing dashboard pages to the Improve brief's enterprise standard in light and dark themes. Update the product spec, stack, process, code standards, status and data guide. Then run the brief's live scenarios once, using the project `.env` model selection rule and keeping the work within the prescribed Supabase reseed and run sequence.
 
-- [ ] UI review verifies page headings, navigation, spacing, aligned tables, right-aligned amounts and units, clear status words and colors, readable diffs, stable refreshes, and actionable loading, empty and error states on a laptop viewport in both themes. Confirm dialogs protect actions that change settings or agent behavior.
+- [x] UI review verifies page headings, navigation, spacing, aligned tables, right-aligned amounts and units, clear status words and colors, readable diffs, stable refreshes, and actionable loading, empty and error states on a laptop viewport in both themes. Confirm dialogs protect actions that change settings or agent behavior.
 - [ ] Playwright signs in, runs two improvement rounds as Dana, rejects the first proposal with a reason, approves the next and subsequent proposals, and verifies live progress, round history, before/after scores, verdict and cost. Configuration shows version history and diffs.
 - [ ] After one `npm run seed`, run the two rounds and then a dispatch at N=25 as prescribed. Verify Marcus cannot sign off a held payout or change settings, then verify Dana can sign off the same payout and the simulated payment is recorded once.
 - [ ] Langfuse API verification finds each round's improver activity in one session and its evaluation claim traces tagged by round and run. Report the observed difference between version 1's two held-out runs beside the configured noise and tolerance.
-- [ ] Record actual DeepSeek model, run results and spend. Do not apply the lab's GPT-6 Luna cost estimate. Never create or delete AWS resources.
+- [x] Record actual DeepSeek model, run results and spend. Do not apply the lab's GPT-6 Luna cost estimate. Never create or delete AWS resources.
 - [x] Update `docs/SPEC.md`, `docs/TECH_STACK.md`, `docs/PROCESS.md`, `docs/CODE_STANDARDS.md`, `docs/STATUS.md` and `data/README.md` to match the delivered behavior. Ensure `npm run check` passes with `.env` unavailable and the full suite uses only isolated stand-ins.
+
+### Live verification results
+
+One Supabase reseed was used. The first round completed, rolled back version 2 on the time tolerance and approved recipe version 2. The second round stopped during candidate setup after Dana's approval. Its evaluation and verdict were not verified live. The dispatch recovered its remaining 21 claims after the database connection pool stalled, and all 25 claims had saved decisions across the two runs. Marcus was denied and Dana signed off the same claim before one simulated payment was recorded. The baseline comparison, traces and spend are recorded in [the run results](STATUS.md#improve-verification).

@@ -65,8 +65,13 @@ class Cost(BaseModel):
 def forward(path: str, payload: dict) -> dict:
     try:
         response = httpx.post(
-            f"{agent_url()}/improvement{path}", json=payload, timeout=7
+            f"{agent_url()}/improvement{path}", json=payload, timeout=20
         )
+    except httpx.TimeoutException as exc:
+        raise HTTPException(
+            504,
+            "The agent did not confirm the action. Check the round before retrying.",
+        ) from exc
     except httpx.RequestError as exc:
         raise HTTPException(
             503, "The agent service is unavailable. Try again."

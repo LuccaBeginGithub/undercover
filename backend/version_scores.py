@@ -3,7 +3,7 @@
 from decimal import Decimal
 from statistics import mean
 
-from sqlalchemy import Connection, select
+from sqlalchemy import Connection, func, select
 
 from backend import runs, schema
 
@@ -11,19 +11,32 @@ HIGHER = ("accuracy", "grade")
 LOWER = ("cost_per_claim", "seconds_per_claim")
 
 
-def evaluations(db: Connection, version: int, dataset: str) -> list[dict]:
+def full_version_runs(version: int):
     table = schema.runs
     binding = schema.run_versions
-    rows = db.execute(
+    return (
         select(table)
         .join(binding)
         .where(
             binding.c.version == version,
             binding.c.round_id.is_not(None),
-            table.c.dataset == dataset,
             table.c.status == "finished",
             table.c.tiny == 0,
         )
+    )
+
+
+def counts(db: Connection, version: int) -> dict[str, int]:
+    full = full_version_runs(version).subquery()
+    rows = db.execute(select(full.c.dataset, func.count()).group_by(full.c.dataset))
+    return dict((dataset, count) for dataset, count in rows)
+
+
+def evaluations(db: Connection, version: int, dataset: str) -> list[dict]:
+    table = schema.runs
+    rows = db.execute(
+        full_version_runs(version)
+        .where(table.c.dataset == dataset)
         .order_by(table.c.started_at.desc(), table.c.id)
     ).mappings()
     return [runs.evaluation_result(db, dict(row), include_items=True) for row in rows]

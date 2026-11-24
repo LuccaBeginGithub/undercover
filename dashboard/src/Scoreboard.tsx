@@ -10,7 +10,7 @@ import {
   type Run,
   type RunClaim,
 } from "./runs";
-import { Notice } from "./Shared";
+import { Badge, Notice } from "./Shared";
 
 type Dataset = "evaluation" | "held_out";
 interface Evaluation extends Omit<Run, "items"> {
@@ -150,6 +150,12 @@ function yesNo(value?: number | null) {
   return value >= 0.5 ? "Yes" : "No";
 }
 
+const statusTone = {
+  running: "in_progress",
+  finished: "decided",
+  stopped: "needs_handler",
+} as const;
+
 function ScoreCells({ run }: { readonly run: Evaluation }) {
   const score = run.scores;
   return (
@@ -186,7 +192,7 @@ export function Scoreboard() {
       {error && <Notice message={error} retry={refresh} />}
       {data?.length === 0 && <p>No evaluations yet.</p>}
       {!!data?.length && (
-        <section className="panel table-scroll">
+        <section className="panel table-scroll score-table">
           <table>
             <thead>
               <tr>
@@ -210,7 +216,12 @@ export function Scoreboard() {
                     <a href={"#scoreboard/" + run.id}>{evaluationName(run)}</a>
                     <div>{date(run.started_at)}</div>
                   </th>
-                  <td>{label(run.status)}</td>
+                  <td>
+                    <Badge
+                      text={label(run.status)}
+                      tone={statusTone[run.status]}
+                    />
+                  </td>
                   <ScoreCells run={run} />
                 </tr>
               ))}

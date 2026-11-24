@@ -239,6 +239,7 @@ function useRoundAction(active: Round | undefined, refresh: () => void) {
         problem instanceof Error ? problem.message : "Round action failed.",
       );
       setIntent(undefined);
+      refresh();
     } finally {
       setBusy(false);
     }
