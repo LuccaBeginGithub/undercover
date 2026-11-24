@@ -266,6 +266,7 @@ function RoundControls({
     <div className="queue-actions">
       {active ? (
         <button
+          className="secondary"
           onClick={() => {
             setIntent("stop");
           }}
@@ -294,6 +295,7 @@ function RoundControls({
             Approve proposal
           </button>
           <button
+            className="secondary"
             onClick={() => {
               setIntent("reject");
             }}

@@ -617,15 +617,26 @@ details:last-child {
 }
 
 .signin {
-  max-width: 28rem;
-  margin: 12vh auto;
+  width: min(28rem, calc(100% - 2rem));
+  padding-inline: 0;
+  margin: 8vh auto;
 }
 .signin form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.75rem;
 }
+.signin h1 {
+  font-size: clamp(1.65rem, 6vw, 2.2rem);
+}
 .signin input {
+  width: 100%;
+  min-width: 0;
   padding: 0.65rem;
+  color: var(--ink);
+  background: var(--page);
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
 }
 .session {
   display: flex;
@@ -714,4 +725,61 @@ dialog::backdrop {
 }
 .grade-bar {
   fill: #ffc145;
+}
+
+.session button {
+  border: 1px solid #63909a;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: inherit;
+  padding: 0.45rem 0.75rem;
+  font: inherit;
+  cursor: pointer;
+}
+.session button:hover {
+  background: #27604d;
+}
+.appearance select {
+  max-width: 18rem;
+}
+
+.secondary {
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 0.65rem 0.95rem;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.secondary:hover {
+  background: var(--wash);
+}
+.evaluation-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 1rem;
+}
+.evaluation-form .field {
+  display: grid;
+  gap: 0.35rem;
+}
+.evaluation-form .count-field {
+  width: 7rem;
+}
+.evaluation-form label:has(input[type="checkbox"]) {
+  padding-block: 0.75rem;
+}
+.evaluation-form input[type="number"] {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 0.65rem;
+}
+.settings-save {
+  justify-self: end;
 }

@@ -22,7 +22,7 @@ export function ChangeDialog({
       <h2>{title}</h2>
       {children}
       <div className="queue-actions">
-        <button type="button" onClick={cancel}>
+        <button type="button" className="secondary" onClick={cancel}>
           Cancel
         </button>
         <button

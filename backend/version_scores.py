@@ -1,5 +1,6 @@
 """Compare finished whole-set evaluations belonging to improvement rounds."""
 
+from decimal import Decimal
 from statistics import mean
 
 from sqlalchemy import Connection, select
@@ -49,18 +50,21 @@ def verdict(new: dict, old: dict, settings: dict) -> tuple[str, str]:
     missed = [key for key in HIGHER if new[key] < settings["objectives"][key]]
     if missed:
         return "rolled_back", "Missed objectives for " + ", ".join(missed) + "."
-    differences = {key: new[key] - old[key] for key in HIGHER}
-    differences.update({key: old[key] - new[key] for key in LOWER})
-    scales = {key: 1 for key in HIGHER} | {key: old[key] for key in LOWER}
+    keys = HIGHER + LOWER
+    previous = {key: Decimal(str(old[key])) for key in keys}
+    proposed = {key: Decimal(str(new[key])) for key in keys}
+    differences = {key: proposed[key] - previous[key] for key in HIGHER}
+    differences.update({key: previous[key] - proposed[key] for key in LOWER})
+    scales = {key: Decimal(1) for key in HIGHER} | {key: previous[key] for key in LOWER}
     worse = [
         key
-        for key in differences
-        if differences[key] < -settings["tolerance"][key] * scales[key]
+        for key in keys
+        if differences[key] < -Decimal(str(settings["tolerance"][key])) * scales[key]
     ]
     better = [
         key
-        for key in differences
-        if differences[key] > settings["noise"][key] * scales[key]
+        for key in keys
+        if differences[key] > Decimal(str(settings["noise"][key])) * scales[key]
     ]
     if worse:
         return "rolled_back", ", ".join(worse) + " fell outside tolerance."

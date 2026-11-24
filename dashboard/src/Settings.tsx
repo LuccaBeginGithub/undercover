@@ -157,7 +157,7 @@ function SettingsForm({
         )}
       </fieldset>
       {senior && (
-        <button className="primary" disabled={saving}>
+        <button className="primary settings-save" disabled={saving}>
           Save settings
         </button>
       )}
@@ -188,7 +188,7 @@ function Appearance() {
     () => localStorage.getItem("undercover-theme") ?? "system",
   );
   return (
-    <section className="panel">
+    <section className="panel appearance">
       <h2>Appearance</h2>
       <label>
         Color theme{" "}
@@ -238,8 +238,8 @@ export function SettingsPage() {
                 <tr>
                   <th>Model</th>
                   <th>Reasoning effort</th>
-                  <th>Input (USD / million tokens)</th>
-                  <th>Output (USD / million tokens)</th>
+                  <th className="numeric">Input (USD / million tokens)</th>
+                  <th className="numeric">Output (USD / million tokens)</th>
                 </tr>
               </thead>
               <tbody>

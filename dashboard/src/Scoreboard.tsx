@@ -91,25 +91,27 @@ function EvaluationForm({
     <section className="panel">
       <h2>Start an evaluation</h2>
       <form
-        className="queue-actions"
+        className="evaluation-form"
         onSubmit={(event) => {
           event.preventDefault();
           if (canStart) void start();
         }}
       >
-        <label htmlFor="dataset">Dataset</label>
-        <select
-          id="dataset"
-          value={dataset}
-          onChange={(event) => {
-            setDataset(
-              event.target.value === "held_out" ? "held_out" : "evaluation",
-            );
-          }}
-        >
-          <option value="evaluation">Evaluation set</option>
-          <option value="held_out">Held-out set</option>
-        </select>
+        <div className="field">
+          <label htmlFor="dataset">Dataset</label>
+          <select
+            id="dataset"
+            value={dataset}
+            onChange={(event) => {
+              setDataset(
+                event.target.value === "held_out" ? "held_out" : "evaluation",
+              );
+            }}
+          >
+            <option value="evaluation">Evaluation set</option>
+            <option value="held_out">Held-out set</option>
+          </select>
+        </div>
         <label>
           <input
             type="checkbox"
@@ -120,18 +122,20 @@ function EvaluationForm({
           />{" "}
           Five tiny claims
         </label>
-        <label htmlFor="eval-concurrency">Claim agents</label>
-        <input
-          id="eval-concurrency"
-          type="number"
-          min="1"
-          max={maxConcurrency}
-          required
-          value={concurrency}
-          onChange={(event) => {
-            setConcurrency(event.target.value);
-          }}
-        />
+        <div className="field count-field">
+          <label htmlFor="eval-concurrency">Claim agents</label>
+          <input
+            id="eval-concurrency"
+            type="number"
+            min="1"
+            max={maxConcurrency}
+            required
+            value={concurrency}
+            onChange={(event) => {
+              setConcurrency(event.target.value);
+            }}
+          />
+        </div>
         <button className="primary" disabled={!canStart}>
           Start evaluation
         </button>
@@ -150,15 +154,15 @@ function ScoreCells({ run }: { readonly run: Evaluation }) {
   const score = run.scores;
   return (
     <>
-      <td>{percent(score.decision_accuracy)}</td>
-      <td>{percent(score.accuracy)}</td>
-      <td>{score.grade?.toFixed(2) ?? "—"}</td>
-      <td>{cost(run.judge_cost ?? 0)}</td>
-      <td>{money(score.cost_of_mistakes)}</td>
-      <td>{percent(score.straight_through)}</td>
-      <td>{cost(score.cost_per_claim)}</td>
-      <td>{seconds(score.seconds_per_claim)}</td>
-      <td>{seconds(run.seconds)}</td>
+      <td className="numeric">{percent(score.decision_accuracy)}</td>
+      <td className="numeric">{percent(score.accuracy)}</td>
+      <td className="numeric">{score.grade?.toFixed(2) ?? "—"}</td>
+      <td className="numeric">{cost(run.judge_cost ?? 0)}</td>
+      <td className="numeric">{money(score.cost_of_mistakes)}</td>
+      <td className="numeric">{percent(score.straight_through)}</td>
+      <td className="numeric">{cost(score.cost_per_claim)}</td>
+      <td className="numeric">{seconds(score.seconds_per_claim)}</td>
+      <td className="numeric">{seconds(run.seconds)}</td>
     </>
   );
 }
@@ -167,7 +171,14 @@ export function Scoreboard() {
   const { data, error, refresh } = useResource(loadEvaluations, 2000);
   return (
     <div className="stack">
-      <h1>Scoreboard</h1>
+      <header className="page-title">
+        <div>
+          <h1>Scoreboard</h1>
+          <p>
+            Compare claim decisions and explanation grades across evaluations.
+          </p>
+        </div>
+      </header>
       <EvaluationForm
         running={data?.some((run) => run.status === "running") ?? false}
         refresh={refresh}
@@ -181,15 +192,15 @@ export function Scoreboard() {
               <tr>
                 <th>Evaluation</th>
                 <th>Status</th>
-                <th>Decision accuracy</th>
-                <th>Accuracy</th>
-                <th>Average grade</th>
-                <th>Judge cost</th>
-                <th>Mistake cost</th>
-                <th>Straight-through rate</th>
-                <th>Model cost per claim</th>
-                <th>Time per claim</th>
-                <th>Run time</th>
+                <th className="numeric">Decision accuracy</th>
+                <th className="numeric">Accuracy</th>
+                <th className="numeric">Average grade</th>
+                <th className="numeric">Judge cost</th>
+                <th className="numeric">Mistake cost</th>
+                <th className="numeric">Straight-through rate</th>
+                <th className="numeric">Model cost per claim</th>
+                <th className="numeric">Time per claim</th>
+                <th className="numeric">Run time</th>
               </tr>
             </thead>
             <tbody>
@@ -250,11 +261,11 @@ function EvaluationResults({ run }: { readonly run: EvaluationDetail }) {
               <th>Agent decision</th>
               <th>Result</th>
               <th>Agent reason</th>
-              <th>Grade</th>
+              <th className="numeric">Grade</th>
               <th>Same grounds</th>
               <th>Same section</th>
-              <th>Model cost</th>
-              <th>Work time</th>
+              <th className="numeric">Model cost</th>
+              <th className="numeric">Work time</th>
             </tr>
           </thead>
           <tbody>
@@ -282,11 +293,11 @@ function EvaluationResults({ run }: { readonly run: EvaluationDetail }) {
                   </strong>
                 </td>
                 <td>{item.reason ?? "—"}</td>
-                <td>{item.letter ?? "Not graded"}</td>
+                <td className="numeric">{item.letter ?? "Not graded"}</td>
                 <td>{yesNo(item.same_grounds)}</td>
                 <td>{yesNo(item.same_section)}</td>
-                <td>{cost(item.cost)}</td>
-                <td>{seconds(item.seconds)}</td>
+                <td className="numeric">{cost(item.cost)}</td>
+                <td className="numeric">{seconds(item.seconds)}</td>
               </tr>
             ))}
           </tbody>

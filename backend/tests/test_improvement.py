@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from openrouter.components import DecisionsResponse
 
 from agent import improver, main, model_choice, service
-from backend import judge, round_api, schema, store, version_scores
+from backend import judge, round_api, round_store, schema, store, version_scores
 from backend.main import app
 
 LAB = import_module("e2e.auth_server")
@@ -102,6 +102,12 @@ def test_approval_routes_enforce_handler_permissions(client):
 
 def test_budget_and_before_verdict_stop(client):
     open_round(client)
+    assert client.post(ROUND + "/reserve-call").json()["model_calls"] == 1
+    with store.database(write=True) as db:
+        record = round_store.read(db, "round-test")
+        record["model_calls"] = round_api.MODEL_CALL_LIMIT
+        round_store.save(db, record)
+    assert client.post(ROUND + "/reserve-call").status_code == 409
     assert (
         client.post(
             ROUND + "/check-budget", json={"version": 1, "dataset": "evaluation"}
@@ -244,6 +250,10 @@ def test_scores_and_promotion_rule(client):
     )
     assert (
         version_scores.verdict(old | {"grade": None}, old, settings)[0] == "rolled_back"
+    )
+    assert (
+        version_scores.verdict(old | {"accuracy": 0.8}, old, settings)[0]
+        == "rolled_back"
     )
     assert version_scores.verdict(old, old, settings)[0] == "rolled_back"
     assert (

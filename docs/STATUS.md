@@ -73,6 +73,16 @@ On macOS, the full offline check passed with 60 Python tests, six dashboard test
 
 ### Improve verification
 
-The offline suite passed without an `.env` file in a temporary copy. It used scripted models, a local Supabase Auth stand-in, a local Jev stand-in and isolated SQLite. All nine browser tests passed, including sign-in, proposal rejection and approval, recipe approval, settings and theme persistence. The Python suite also covers timeout and grading gaps, version promotion, approval limits and budget cutoff.
+The offline suite passed 71 Python tests, 12 dashboard tests and nine Playwright tests in a temporary copy without an `.env` file. It used scripted models, a local Supabase Auth stand-in, a local Jev stand-in and isolated SQLite. All nine browser tests passed, including sign-in, proposal rejection and approval, recipe approval, settings and theme persistence. The Python suite also covers timeout and grading gaps, version promotion, approval limits and budget cutoff.
 
-The hosted verification is in progress. Dana and Marcus authenticated against the hosted project, and Dana started a round through the dashboard after one Supabase reseed.
+Dana and Marcus authenticated against hosted Supabase. After one reseed Dana started the first round through the dashboard, rejected its first proposal and approved the revision. All three baseline evaluations used `deepseek/deepseek-v4.1-flash-1017` from `.env`. Each returned 25 decisions and 25 Jev grades.
+
+| Version 1 baseline | Accuracy | Average grade | Model cost per claim | Time per claim | Total model and judge cost |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Evaluation set | 96% | 1.7236 | $0.002171 | 362.96 s | $0.055009 |
+| Held-out set, first run | 96% | 1.8580 | $0.001605 | 358.05 s | $0.040865 |
+| Held-out set, second run | 92% | 1.6584 | $0.001848 | 330.18 s | $0.046936 |
+
+The second held-out run was 4 percentage points lower in accuracy, 0.1996 lower in grade, 15.12% higher in model cost per claim and 7.78% faster per claim. The accuracy difference was within the 10-point noise and tolerance. The grade change exceeded both 0.15 thresholds. Cost moved just beyond 15% noise and stayed within 100% tolerance. Time moved within 15% noise and 25% tolerance.
+
+The live baseline cost $0.142810, including Jev. The baseline evaluations each took about 7.5 to 8.6 minutes wall time. The first candidate scored 100% on the evaluation set, with 25 decisions, 23 graded reasons and an average grade of 1.7322. The held-out comparison determines its verdict. Langfuse returned the first round's improver session and evaluation observations carrying both the round and run tags. The remaining live checks are tracked in [the Improve plan](PLAN_IMPROVE.md).
