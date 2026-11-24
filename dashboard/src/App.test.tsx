@@ -10,6 +10,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type { Claim, QueueRow } from "./claims";
 
+vi.mock("./auth", async (original) => ({
+  ...(await original<typeof import("./auth")>()),
+  useHandler: () => ({ name: "Dana Whitfield", can_approve_over_limit: true }),
+}));
+vi.mock("./SignIn", () => ({
+  SignIn: ({ children }: { children: React.ReactNode }) => children,
+}));
+
 const row: QueueRow = {
   claim_id: "TEST-01",
   customer_name: "Sam",
@@ -101,7 +109,7 @@ function serve() {
         },
       };
     } else if (url.endsWith("/sign-off")) {
-      expect(options?.body).toBe(JSON.stringify({ handler_id: "H1" }));
+      expect(options?.body).toBeUndefined();
       claim = {
         ...claim,
         status: "decided",
@@ -124,7 +132,18 @@ function serve() {
     else if (url.endsWith("/handlers"))
       body = [{ handler_id: "H1", name: "Alex", can_approve_over_limit: true }];
     else if (url.endsWith("/claims")) body = [row];
-    else if (url.endsWith("/instructions")) body = "Apply the policy wording.";
+    else if (url.endsWith("/configuration"))
+      body = {
+        current: 1,
+        versions: [
+          {
+            id: 1,
+            reason: "Initial version",
+            diff: "",
+            instructions: "Apply the policy wording.",
+          },
+        ],
+      };
     else body = claim;
     return Promise.resolve(Response.json(body === undefined ? {} : body));
   });
@@ -163,9 +182,6 @@ it("reads evidence, starts review and signs off a saved approval", async () => {
   expect(screen.getByText("No earlier claims.")).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: "Start review" }));
   expect(await screen.findByText("Payment held for sign-off")).toBeDefined();
-  fireEvent.change(screen.getByLabelText("Signing handler"), {
-    target: { value: "H1" },
-  });
   fireEvent.click(screen.getByRole("button", { name: "Sign off payment" }));
   expect(
     await screen.findByText("Simulated payment recorded · Alex"),

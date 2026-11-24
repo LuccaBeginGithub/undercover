@@ -19,8 +19,11 @@ interface Evaluation extends Omit<Run, "items"> {
   model: string;
   reasoning_effort: string;
   started_at: string;
+  version?: number;
+  judge_cost?: number;
   scores: {
     decision_accuracy: number;
+    grade?: number | null;
     accuracy: number;
     cost_of_mistakes: number;
     straight_through: number;
@@ -36,6 +39,11 @@ interface Comparison extends RunClaim {
   agent_outcome: Outcome;
   payout: number;
   match: boolean;
+  letter?: string | null;
+  same_grounds?: number | null;
+  same_section?: number | null;
+  handler_reason?: string;
+  handler_reference?: string;
 }
 
 interface EvaluationDetail extends Evaluation {
@@ -133,12 +141,19 @@ function EvaluationForm({
   );
 }
 
+function yesNo(value?: number | null) {
+  if (value == null) return "—";
+  return value >= 0.5 ? "Yes" : "No";
+}
+
 function ScoreCells({ run }: { readonly run: Evaluation }) {
   const score = run.scores;
   return (
     <>
       <td>{percent(score.decision_accuracy)}</td>
       <td>{percent(score.accuracy)}</td>
+      <td>{score.grade?.toFixed(2) ?? "—"}</td>
+      <td>{cost(run.judge_cost ?? 0)}</td>
       <td>{money(score.cost_of_mistakes)}</td>
       <td>{percent(score.straight_through)}</td>
       <td>{cost(score.cost_per_claim)}</td>
@@ -168,6 +183,8 @@ export function Scoreboard() {
                 <th>Status</th>
                 <th>Decision accuracy</th>
                 <th>Accuracy</th>
+                <th>Average grade</th>
+                <th>Judge cost</th>
                 <th>Mistake cost</th>
                 <th>Straight-through rate</th>
                 <th>Model cost per claim</th>
@@ -219,6 +236,7 @@ function EvaluationResults({ run }: { readonly run: EvaluationDetail }) {
       <p>
         {label(run.status)} · {run.concurrency} agents · {run.model} ·{" "}
         {run.reasoning_effort} reasoning
+        {run.version ? ` · Version ${String(run.version)}` : ""}
       </p>
       {run.missing_usage > 0 && (
         <p>Cost unavailable for {run.missing_usage} model replies.</p>
@@ -232,6 +250,9 @@ function EvaluationResults({ run }: { readonly run: EvaluationDetail }) {
               <th>Agent decision</th>
               <th>Result</th>
               <th>Agent reason</th>
+              <th>Grade</th>
+              <th>Same grounds</th>
+              <th>Same section</th>
               <th>Model cost</th>
               <th>Work time</th>
             </tr>
@@ -245,6 +266,11 @@ function EvaluationResults({ run }: { readonly run: EvaluationDetail }) {
                 <td>
                   {outcomes[item.handler_outcome]} ·{" "}
                   {money(item.handler_payout)}
+                  {item.handler_reason && (
+                    <div>
+                      {item.handler_reason} · {item.handler_reference}
+                    </div>
+                  )}
                 </td>
                 <td>
                   {item.outcome ? outcomes[item.agent_outcome] : "No decision"}{" "}
@@ -256,6 +282,9 @@ function EvaluationResults({ run }: { readonly run: EvaluationDetail }) {
                   </strong>
                 </td>
                 <td>{item.reason ?? "—"}</td>
+                <td>{item.letter ?? "Not graded"}</td>
+                <td>{yesNo(item.same_grounds)}</td>
+                <td>{yesNo(item.same_section)}</td>
                 <td>{cost(item.cost)}</td>
                 <td>{seconds(item.seconds)}</td>
               </tr>

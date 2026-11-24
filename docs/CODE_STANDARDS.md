@@ -24,3 +24,9 @@
 
 - Keep model accounting and checkpoint recovery in the claim harness. Record the model's usage and cost with the work segment where they occurred.
 - Keep evaluation answer keys in the backend scorer. The claim agent receives the copied evidence through the same claim tools it uses during a dispatch.
+
+## Handler and improvement code
+
+- Keep the dashboard's Supabase client and the backend's token verification in their own modules. Derive the handler from the verified session.
+- Give the improver its own backend client and checkpoint thread. Keep the claim agent's interface limited to its runtime instructions and claim evidence.
+- Define the initial recipe and business settings as data. Keep authorization, budgets, version selection and verdicts in application code.

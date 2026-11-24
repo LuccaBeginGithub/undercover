@@ -8,7 +8,9 @@ The data behind UnderCover Travel Insurance, a fictional insurer. Everything her
 - `plans.json`: the three plans (Economy, Premium, First) with their limits, waiting periods and deductibles, and the three add-ons.
 - `policies.json`: one policy per trip, with the plan, the add-ons, the purchase date, the trip and the travelers.
 - `customers.json`: contact details and claim history, with the date and a one line summary of each earlier claim. This is personal data.
-- `handlers.json`: the claims handlers.
+- `handlers.json`: the claims handlers, their sign-in emails and authority to sign off payouts.
+- `improvement.json`: initial objectives, noise, tolerance, round budgets and evaluation concurrency.
+- `models.json`: allowed claim models, reasoning effort and rates used for estimates. DeepSeek rates follow the [OpenRouter model listing](https://openrouter.ai/deepseek/deepseek-v4.1-flash-1017).
 - `claims.json`: the claims queue, twenty-five claims. Each has the customer's story, the items claimed and the supporting documents as text.
 
 ## The documents

@@ -1,7 +1,14 @@
 import { useEffect, useState } from "react";
+import { auth } from "./auth";
 
 export async function api<T>(path: string, options?: RequestInit): Promise<T> {
-  const response = await fetch("/api/" + path, options);
+  const headers = new Headers(options?.headers);
+  if (auth && !headers.has("Authorization")) {
+    const { data } = await auth.getSession();
+    if (data.session)
+      headers.set("Authorization", `Bearer ${data.session.access_token}`);
+  }
+  const response = await fetch("/api/" + path, { ...options, headers });
   if (!response.ok) {
     const error: unknown = await response.json().catch(() => null);
     const detail =

@@ -11,7 +11,8 @@ import httpx
 from fastapi import HTTPException
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
-from agent import dispatcher, main
+from agent import dispatcher, improver, main
+from agent.improver_client import ImproverClient
 from backend.runs import RunStart
 
 logger = logging.getLogger(__name__)
@@ -27,7 +28,7 @@ class Worker:
         self.lock = Lock()
         self.stop = Event()
         self.ready = Event()
-        self.running = False
+        self.running: str | None = None
 
     def close(self) -> None:
         self.stop.set()
@@ -37,21 +38,52 @@ class Worker:
     def start(self, spec: RunStart) -> str:
         with self.lock:
             if self.running:
-                raise HTTPException(409, "A dispatch or evaluation is already running.")
+                raise HTTPException(409, f"{self.running} is already running.")
             if not self.ready.is_set():
                 raise HTTPException(
                     503, "The agent service is starting. Try again shortly."
                 )
-            self.running = True
+            self.running = {
+                "queue": "A dispatch",
+                "evaluation": "An evaluation",
+                "held_out": "An evaluation",
+            }[spec.dataset]
             run_id = str(uuid4())
             self.run_worker.submit(self.run, run_id, spec, sorted(self.scheduled))
         return run_id
 
     def run(self, run_id: str, spec: RunStart, skipped: list[str]) -> None:
+        try:
+            self.execute(run_id, spec, skipped)
+        finally:
+            with self.lock:
+                self.running = None
+
+    def evaluate(
+        self, run_id: str, spec: RunStart, version: int, round_id: str
+    ) -> bool:
+        return self.execute(run_id, spec, [], version=version, round_id=round_id)
+
+    def execute(
+        self,
+        run_id: str,
+        spec: RunStart,
+        skipped: list[str],
+        *,
+        version: int | None = None,
+        round_id: str | None = None,
+    ) -> bool:
         stopped = True
+        registered = False
         try:
             with main.backend() as client:
-                ids = self.register(client, run_id, spec, skipped)
+                ids = self.register(
+                    client,
+                    run_id,
+                    spec,
+                    {"skip_claims": skipped, "version": version, "round_id": round_id},
+                )
+                registered = True
                 dispatcher.dispatch(
                     lambda: ids, self.work_claim, run_id, spec.concurrency
                 )
@@ -59,18 +91,49 @@ class Worker:
         except Exception:
             logger.exception("Run %s stopped.", run_id)
         finally:
+            if registered:
+                stopped = self.finish_run(
+                    run_id, stopped, evaluation=spec.dataset != "queue"
+                )
+        return not stopped
+
+    def improvement(
+        self, handler_id: str, round_id: str | None = None, review: dict | None = None
+    ) -> str:
+        with self.lock:
+            if self.running:
+                raise HTTPException(409, f"{self.running} is already running.")
+            if not self.ready.is_set():
+                raise HTTPException(503, "The agent service is starting.")
+            identifier = round_id or str(uuid4())
             try:
-                self.finish_run(run_id, stopped, evaluation=spec.dataset != "queue")
-            finally:
-                with self.lock:
-                    self.running = False
+                with main.backend() as client:
+                    api = ImproverClient(client, identifier)
+                    if review is None:
+                        api.request("open", {"handler_id": handler_id})
+                    else:
+                        api.request("resolve", {**review, "handler_id": handler_id})
+            except httpx.HTTPStatusError as exc:
+                raise HTTPException(
+                    exc.response.status_code, exc.response.json()["detail"]
+                ) from exc
+            self.running = "An improvement round"
+            self.run_worker.submit(self.run_improvement, identifier, review)
+            return identifier
+
+    def run_improvement(self, round_id: str, review: dict | None) -> None:
+        try:
+            improver.run(round_id, self.evaluate, self.saver(), review)
+        finally:
+            with self.lock:
+                self.running = None
 
     def register(
         self,
         client: httpx.Client,
         run_id: str,
         spec: RunStart,
-        skipped: list[str],
+        fields: dict,
     ) -> list[str]:
         name, effort = main.model_settings()
         response = client.post(
@@ -80,19 +143,21 @@ class Worker:
                 "run_id": run_id,
                 "model": name,
                 "reasoning_effort": effort,
-                "skip_claims": skipped,
+                **fields,
             },
         )
         response.raise_for_status()
         return response.json()["claims"]
 
-    def finish_run(self, run_id: str, stopped: bool, *, evaluation: bool) -> None:
+    def finish_run(self, run_id: str, stopped: bool, *, evaluation: bool) -> bool:
         with main.backend() as client:
             if evaluation:
                 self.clear_evaluation(client, run_id)
-            client.post(
+            response = client.post(
                 f"/api/agent/runs/{run_id}/finish", json={"stopped": stopped}
-            ).raise_for_status()
+            )
+            response.raise_for_status()
+            return bool(response.json().get("stopped", stopped))
 
     def clear_evaluation(self, client: httpx.Client, run_id: str) -> None:
         path = f"/api/agent/runs/{run_id}"
@@ -170,6 +235,8 @@ class Worker:
                     ticket["signoff"],
                     run_id,
                     work_id,
+                    ticket.get("configuration"),
+                    ticket.get("round_id"),
                 ),
             )
         except dispatcher.TRANSIENT_ERRORS:
@@ -199,6 +266,7 @@ class Worker:
             response.raise_for_status()
             for run_id in response.json()["evaluations"]:
                 self.clear_evaluation(client, run_id)
+            client.post("/api/improver/recover").raise_for_status()
             response = client.get("/api/agent/signed-work")
             response.raise_for_status()
             for claim_id in response.json():

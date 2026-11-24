@@ -7,7 +7,17 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, select, text
 
-from backend import agent_service, evaluations, metrics, schema, store
+from backend import (
+    agent_service,
+    configuration,
+    evaluations,
+    judge,
+    metrics,
+    round_store,
+    schema,
+    store,
+)
+from backend.auth import SignedIn
 
 router = APIRouter(prefix="/api")
 agent_router = APIRouter(prefix="/api/agent/runs")
@@ -33,6 +43,8 @@ class RegisterRun(RunStart):
     model: str
     reasoning_effort: str
     skip_claims: list[str]
+    version: int | None
+    round_id: str | None
 
 
 class FinishRun(BaseModel):
@@ -78,6 +90,12 @@ def create(db: Connection, spec: RegisterRun) -> list[str]:
             started_at=store.utc_now(),
         )
     )
+    version = spec.version or configuration.current(db)["id"]
+    db.execute(
+        schema.run_versions.insert().values(
+            run_id=spec.run_id, version=version, round_id=spec.round_id
+        )
+    )
     ids = (
         queue_candidates(db, set(spec.skip_claims))
         if spec.dataset == "queue"
@@ -103,7 +121,7 @@ def items(db: Connection, run_id: str) -> list[dict]:
                  ELSE m.final_outcome END AS outcome,
             CASE WHEN m.final_status IS NULL THEN d.cents
                  ELSE m.final_cents END AS cents,
-            d.reason
+            d.reason, d.section
         FROM swarm_run_claims m JOIN claims c ON c.id=m.claim_id
         LEFT JOIN decisions d ON d.claim_id=m.claim_id
         WHERE m.run_id=:run_id ORDER BY m.position
@@ -133,8 +151,17 @@ def details(db: Connection, run: dict) -> dict:
         key: sum(row["outcome"] == key for row in claims)
         for key in ("approve", "decline", "refer")
     }
+    binding = (
+        db.execute(
+            select(schema.run_versions).where(schema.run_versions.c.run_id == run["id"])
+        )
+        .mappings()
+        .first()
+    )
     return {
         **run,
+        "version": binding["version"] if binding else None,
+        "round_id": binding["round_id"] if binding else None,
         "tiny": bool(run["tiny"]),
         "items": claims,
         "outcomes": outcomes,
@@ -147,7 +174,7 @@ def details(db: Connection, run: dict) -> dict:
     }
 
 
-def finish(db: Connection, run_id: str, status: str) -> None:
+def finish(db: Connection, run_id: str, status: str) -> bool:
     table = schema.runs
     changed = db.execute(
         table.update()
@@ -155,7 +182,7 @@ def finish(db: Connection, run_id: str, status: str) -> None:
         .values(status=status, finished_at=store.utc_now())
     )
     if not changed.rowcount:
-        return
+        return False
     members = schema.run_claims
     rows = items(db, run_id)
     for row in rows:
@@ -169,9 +196,11 @@ def finish(db: Connection, run_id: str, status: str) -> None:
             )
         )
 
+    return True
+
 
 @router.post("/dispatches", operation_id="start_dispatch", status_code=202)
-def start_dispatch(spec: DispatchStart) -> dict:
+def start_dispatch(spec: DispatchStart, _handler: SignedIn) -> dict:
     """Ask the agent service to start a claims dispatch."""
     return agent_service.start(
         dict(concurrency=spec.concurrency, dataset="queue", tiny=False)
@@ -197,13 +226,13 @@ def latest_dispatch() -> dict | None:
 
 
 @router.post("/evaluations", operation_id="start_evaluation", status_code=202)
-def start_evaluation(spec: EvaluationStart) -> dict:
+def start_evaluation(spec: EvaluationStart, _handler: SignedIn) -> dict:
     """Ask the agent service to evaluate one labelled dataset."""
     return agent_service.start(spec.model_dump())
 
 
 @router.get("/evaluations", operation_id="list_evaluations")
-def list_evaluations() -> list[dict]:
+def list_evaluations(_handler: SignedIn) -> list[dict]:
     """List evaluations and their scores, newest first."""
     table = schema.runs
     with store.database() as db:
@@ -227,7 +256,7 @@ def evaluation_result(db: Connection, run: dict, *, include_items: bool) -> dict
 
 
 @router.get("/evaluations/{run_id}", operation_id="read_evaluation")
-def read_evaluation(run_id: str) -> dict:
+def read_evaluation(run_id: str, _handler: SignedIn) -> dict:
     """Compare the agent and handler decisions for an evaluation."""
     table = schema.runs
     with store.database() as db:
@@ -251,12 +280,42 @@ def register_run(spec: RegisterRun) -> dict:
     return {"id": spec.run_id, "claims": ids}
 
 
+def grade_run(run_id: str) -> list[dict]:
+    table = schema.runs
+    with store.database() as db:
+        row = (
+            db.execute(
+                select(table).where(
+                    table.c.id == run_id,
+                    table.c.status == "running",
+                    table.c.dataset != "queue",
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            return []
+        result = evaluation_result(db, dict(row), include_items=True)
+    claims = result["items"]
+    grades = judge.grade_batch(claims, result["model"])
+    return [
+        dict(claim_id=claim["claim_id"], value=json.dumps(grade))
+        for claim, grade in zip(claims, grades, strict=True)
+    ]
+
+
 @agent_router.post("/{run_id}/finish", operation_id="finish_swarm_run")
 def finish_run(run_id: str, outcome: FinishRun) -> dict:
-    """Capture the final claim states for this run."""
+    """Capture final claim state and grade completed evaluations."""
+    with store.database() as db:
+        cutoff = not round_store.can_start_claim(db, run_id)
+    stopped = outcome.stopped or cutoff
+    grades = [] if stopped else grade_run(run_id)
     with store.database(write=True) as db:
-        finish(db, run_id, "stopped" if outcome.stopped else "finished")
-    return {"id": run_id}
+        if finish(db, run_id, "stopped" if stopped else "finished") and grades:
+            db.execute(schema.grades.insert(), grades)
+    return {"id": run_id, "stopped": stopped}
 
 
 @agent_router.post("/stop-running", operation_id="stop_interrupted_runs")

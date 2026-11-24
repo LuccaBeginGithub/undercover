@@ -1,3 +1,4 @@
+import { signIn } from "./session";
 import { expect, test } from "@playwright/test";
 import type { Run } from "../dashboard/src/runs";
 
@@ -5,6 +6,7 @@ test("shows the saved dispatch with the requested concurrency and claim outcomes
   page,
 }) => {
   await page.goto("/");
+  await signIn(page);
   await page.getByLabel("Claim agents").fill("3");
   const accepted = page.waitForResponse((response) =>
     response.url().endsWith("/api/dispatches"),
@@ -34,6 +36,7 @@ test("starts a held-out evaluation and opens its claim comparisons", async ({
     await page.request.get("/api/claims")
   ).json()) as unknown;
   await page.goto("/#scoreboard");
+  await signIn(page);
   await page.getByLabel("Dataset").selectOption("held_out");
   await page.getByLabel("Five tiny claims").check();
   await page.getByLabel("Claim agents").fill("5");

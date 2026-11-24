@@ -1,3 +1,4 @@
+import { useHandler } from "./auth";
 import { useCallback, useState } from "react";
 import { api, useResource } from "./api";
 import {
@@ -113,17 +114,13 @@ export function ClaimView({ id }: { readonly id: string }) {
     if (handlerResource.error) handlerResource.refresh();
   }
 
-  async function act(action: "run" | "sign-off", handler?: string) {
+  async function act(action: "run" | "sign-off") {
     setProblem("");
     setBusy(true);
     try {
       const saved = await api<Claim>(path + "/" + action, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body:
-          action === "sign-off"
-            ? JSON.stringify({ handler_id: handler })
-            : undefined,
       });
       if (action === "sign-off") {
         claimResource.setData(saved);
@@ -173,12 +170,7 @@ export function ClaimView({ id }: { readonly id: string }) {
           <section className="panel">
             <h2>Decision</h2>
             <Decision claim={claim} handlers={handlers} />
-            <ClaimActions
-              claim={claim}
-              handlers={handlers}
-              busy={busy}
-              act={act}
-            />
+            <ClaimActions claim={claim} busy={busy} act={act} />
           </section>
           <section className="panel">
             <h2>Review activity</h2>
@@ -203,16 +195,14 @@ export function ClaimView({ id }: { readonly id: string }) {
 
 function ClaimActions({
   claim,
-  handlers,
   busy,
   act,
 }: {
   readonly claim: Claim;
-  readonly handlers: Handler[];
   readonly busy: boolean;
-  readonly act: (action: "run" | "sign-off", handler?: string) => Promise<void>;
+  readonly act: (action: "run" | "sign-off") => Promise<void>;
 }) {
-  const [handler, setHandler] = useState("");
+  const handler = useHandler();
   if (claim.evaluation_copy) return null;
   if (claim.status === "waiting")
     return (
@@ -227,34 +217,17 @@ function ClaimActions({
       </button>
     );
   if (claim.status !== "waiting_for_sign_off") return null;
+  if (!handler?.can_approve_over_limit)
+    return <p>A senior claims handler must sign off this payment.</p>;
   return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault();
-        void act("sign-off", handler);
+    <button
+      className="primary"
+      disabled={busy}
+      onClick={() => {
+        void act("sign-off");
       }}
     >
-      <label htmlFor="handler">Signing handler</label>
-      <select
-        id="handler"
-        required
-        value={handler}
-        onChange={(event) => {
-          setHandler(event.target.value);
-        }}
-      >
-        <option value="">Select a handler</option>
-        {handlers
-          .filter((h) => h.can_approve_over_limit)
-          .map((h) => (
-            <option key={h.handler_id} value={h.handler_id}>
-              {h.name}
-            </option>
-          ))}
-      </select>
-      <button className="primary" disabled={!handler || busy}>
-        Sign off payment
-      </button>
-    </form>
+      Sign off payment
+    </button>
   );
 }

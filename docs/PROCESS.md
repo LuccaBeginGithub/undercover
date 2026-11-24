@@ -6,7 +6,7 @@
 
 - Python: ruff (lint and format), pyright, and pytest with 80% coverage
 - TypeScript: ESLint, Prettier, tsc, and vitest with 80% coverage
-- Playwright end-to-end tests with a scripted agent service on port 8003
+- Playwright end-to-end tests with a scripted agent service on port 8003, local Auth and judge on 8012, and isolated SQLite
 
 The pre-commit hook runs the format, lint, type and unit test checks on every commit.
 
@@ -32,6 +32,10 @@ When the last phase is done, run `npm run check` and report the results.
 ## Live swarm checks
 
 Reseed Supabase once for the prescribed live suite. Start at three agents, stop during a dispatch, restart, and dispatch at 25. Then run the full evaluation set at 25 and the five tiny held-out claims at five. Record resume, payout timing, connection counts, scores and trace tags in `docs/STATUS.md`.
+
+## Live improvement checks
+
+Verify handler sign-in and the OpenRouter key before the planned Supabase reseed. Run two rounds as Dana, including a rejected proposal, then one N=25 dispatch. Confirm a held payment requires Dana's sign-off, record actual spending, and report both held-out baseline results and Langfuse trace tags. The claim agent and improver use the project `.env` model setting.
 
 ## Rules
 

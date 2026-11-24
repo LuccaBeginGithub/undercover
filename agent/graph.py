@@ -89,10 +89,13 @@ class ClaimReview:
         if reserved.status_code == HTTPStatus.CONFLICT:
             raise ModelBudgetExceeded("The review used all 30 model calls.")
         reserved.raise_for_status()
-        instructions = self.client.get("/api/instructions")
-        instructions.raise_for_status()
+        instructions = config.get("configurable", {}).get("instructions")
+        if instructions is None:
+            response = self.client.get("/api/instructions")
+            response.raise_for_status()
+            instructions = response.json()
         reply = self.model.invoke(
-            [SystemMessage(content=instructions.json()), *state["messages"]], config
+            [SystemMessage(content=instructions), *state["messages"]], config
         )
         number = reserved.json()["calls"]
         if isinstance(reply, AIMessage):

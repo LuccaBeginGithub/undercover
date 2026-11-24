@@ -7,6 +7,7 @@ from starlette.concurrency import run_in_threadpool
 
 from agent.checkpoints import saver_factory
 from agent.worker import Worker
+from backend.round_api import Actor, Resolve
 from backend.runs import RunStart
 
 
@@ -42,3 +43,19 @@ def wake_claim(claim_id: str, request: Request) -> dict:
     """Schedule a claim's saved thread for starting or resuming."""
     request.app.state.worker.wake_claim(claim_id)
     return {"accepted": True}
+
+
+@app.post("/improvement", operation_id="start_improver_service", status_code=202)
+def start_improvement(actor: Actor, request: Request) -> dict:
+    """Accept an improvement round when the service is available."""
+    return {"id": request.app.state.worker.improvement(actor.handler_id)}
+
+
+@app.post("/improvement/{round_id}/review", operation_id="resolve_improver_service")
+def review_improvement(round_id: str, action: Resolve, request: Request) -> dict:
+    """Accept a handler's decision and resume the saved round."""
+    return {
+        "id": request.app.state.worker.improvement(
+            action.handler_id, round_id, action.model_dump(exclude={"handler_id"})
+        )
+    }

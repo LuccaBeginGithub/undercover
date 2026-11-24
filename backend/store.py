@@ -15,7 +15,7 @@ from sqlalchemy import URL, Connection, create_engine, inspect, select, table, t
 from sqlalchemy.engine import RowMapping, make_url
 from sqlalchemy.pool import NullPool
 
-from backend import evaluations, schema
+from backend import configuration, evaluations, schema
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
@@ -172,8 +172,15 @@ def initialize(directory: Path = DATA, *, reset: bool = False) -> None:
             clear_pilot_data(db)
         if db.execute(select(schema.settings.c.key).limit(1)).first() is None:
             seed(db, directory)
+        else:
+            handlers = json.loads(
+                (directory / "handlers.json").read_text(encoding="utf-8")
+            )
+            configuration.put_setting(db, "handlers", handlers)
         if db.scalar(select(schema.answer_keys.c.claim_id).limit(1)) is None:
             evaluations.seed(db, directory)
+        evaluations.seed_references(db, directory)
+        configuration.seed(db, directory)
 
 
 def setting(db: Connection, key: str):

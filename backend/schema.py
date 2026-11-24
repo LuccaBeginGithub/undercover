@@ -155,3 +155,51 @@ evaluation_copies = Table(
     Column("source_id", Text, nullable=False),
     Column("run_id", Text, ForeignKey("swarm_runs.id"), nullable=False),
 )
+
+config_versions = Table(
+    "claim_config_versions",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("value", Text, nullable=False),
+)
+recipe_versions = Table(
+    "improvement_recipe_versions",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("value", Text, nullable=False),
+)
+run_versions = Table(
+    "swarm_run_versions",
+    metadata,
+    Column("run_id", Text, ForeignKey("swarm_runs.id"), primary_key=True),
+    Column("version", Integer, ForeignKey("claim_config_versions.id"), nullable=False),
+    Column("round_id", Text),
+)
+settings_audit = Table(
+    "improvement_settings_audit",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("value", Text, nullable=False),
+    Column("handler_id", Text, nullable=False),
+    Column("changed_at", Text, nullable=False),
+)
+answer_references = Table(
+    "evaluation_answer_references",
+    metadata,
+    Column("claim_id", Text, primary_key=True),
+    Column("dataset", Text, primary_key=True),
+    Column("reason", Text, nullable=False),
+    Column("reference", Text, nullable=False),
+)
+grades = Table(
+    "evaluation_grades",
+    metadata,
+    Column("claim_id", Text, ForeignKey("claims.id"), primary_key=True),
+    Column("value", Text, nullable=False),
+)
+improvement_rounds = Table(
+    "improvement_rounds",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("value", Text, nullable=False),
+)

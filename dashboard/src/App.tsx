@@ -1,9 +1,12 @@
 import { useSyncExternalStore } from "react";
-import { api, useResource } from "./api";
 import { ClaimView } from "./ClaimView";
 import { Queue } from "./Queue";
 import { EvaluationPage, Scoreboard } from "./Scoreboard";
-import { Notice } from "./Shared";
+import { Configuration } from "./Configuration";
+import { Improvement } from "./Improvement";
+import { SettingsPage } from "./Settings";
+import { auth, useHandler } from "./auth";
+import { SignIn } from "./SignIn";
 import "./style.css";
 
 function subscribe(change: () => void) {
@@ -13,64 +16,40 @@ function subscribe(change: () => void) {
   };
 }
 const readHash = () => window.location.hash.slice(1);
-const loadInstructions = () => api<string>("instructions");
-
-function InstructionText({
-  title,
-  text,
-}: {
-  readonly title: string;
-  readonly text: string;
-}) {
-  return (
-    <article className="panel instructions">
-      <h2>{title}</h2>
-      {text
-        .trim()
-        .split(/\n\s*\n/)
-        .map((paragraph) => (
-          <p key={paragraph}>{paragraph}</p>
-        ))}
-    </article>
-  );
-}
-function Instructions() {
-  const { data, error, refresh } = useResource(loadInstructions);
-  return (
-    <>
-      <header className="page-title">
-        <div>
-          <p className="eyebrow">UnderCover Agent</p>
-          <h1>Agent instructions</h1>
-        </div>
-        <span className="counter">Read only</span>
-      </header>
-      {error && <Notice message={error} retry={refresh} />}
-      {data ? (
-        <div className="instruction-panels">
-          <InstructionText title="Working a claim" text={data} />
-        </div>
-      ) : (
-        !error && <p role="status">Loading instructions…</p>
-      )}
-    </>
-  );
-}
 export function App() {
+  return (
+    <SignIn>
+      <Workspace />
+    </SignIn>
+  );
+}
+
+const pages = {
+  queue: { label: "Claims queue", render: () => <Queue /> },
+  scoreboard: { label: "Scoreboard", render: () => <Scoreboard /> },
+  configuration: { label: "Configuration", render: () => <Configuration /> },
+  improvement: { label: "Improvement", render: () => <Improvement /> },
+  settings: { label: "Settings", render: () => <SettingsPage /> },
+};
+type PageName = keyof typeof pages;
+
+function routePage(route: string) {
+  const [prefix, id] = route.split("/");
+  if (prefix === "claims" && id)
+    return { key: "queue", content: <ClaimView key={id} id={id} /> };
+  if (prefix === "scoreboard" && id)
+    return { key: "scoreboard", content: <EvaluationPage key={id} id={id} /> };
+  const key =
+    prefix === "instructions" ? "configuration" : (prefix as PageName);
+  return Object.hasOwn(pages, key)
+    ? { key, content: pages[key].render() }
+    : { key: "queue", content: <Queue /> };
+}
+
+function Workspace() {
+  const handler = useHandler();
   const route = useSyncExternalStore(subscribe, readHash);
-  const instructions = route === "instructions";
-  const id = route.startsWith("claims/") ? route.slice(7) : "";
-  const scoreboard = route === "scoreboard" || route.startsWith("scoreboard/");
-  const evaluationId = scoreboard ? route.slice(11) : "";
-  let page = <Queue />;
-  if (instructions) page = <Instructions />;
-  if (scoreboard)
-    page = evaluationId ? (
-      <EvaluationPage key={evaluationId} id={evaluationId} />
-    ) : (
-      <Scoreboard />
-    );
-  if (id) page = <ClaimView key={id} id={id} />;
+  const page = routePage(route);
   return (
     <>
       <div className="top">
@@ -82,28 +61,29 @@ export function App() {
             UnderCover
           </a>
           <nav aria-label="Workspace">
-            <a
-              href="#queue"
-              aria-current={instructions || scoreboard ? undefined : "page"}
-            >
-              Claims queue
-            </a>
-            <a
-              href="#scoreboard"
-              aria-current={scoreboard ? "page" : undefined}
-            >
-              Scoreboard
-            </a>
-            <a
-              href="#instructions"
-              aria-current={instructions ? "page" : undefined}
-            >
-              Agent instructions
-            </a>
+            {Object.entries(pages).map(([key, entry]) => (
+              <a
+                key={key}
+                href={"#" + key}
+                aria-current={page.key === key ? "page" : undefined}
+              >
+                {entry.label}
+              </a>
+            ))}
           </nav>
+          <div className="session">
+            <span>{handler?.name}</span>
+            <button
+              onClick={() => {
+                void auth?.signOut({ scope: "local" });
+              }}
+            >
+              Sign out
+            </button>
+          </div>
         </div>
       </div>
-      <main>{page}</main>
+      <main>{page.content}</main>
     </>
   );
 }

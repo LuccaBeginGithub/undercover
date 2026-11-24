@@ -1,4 +1,4 @@
-# Claim agent swarm
+# UnderCover development status
 
 The backend stores claims, settlement records, run membership and work metrics in SQLAlchemy Core. The agent service runs a dispatcher and a checkpointed claim graph. Start one backend and one agent process for local development.
 
@@ -12,6 +12,8 @@ npm install
 npm run dev
 ```
 
+Configure `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in `.env` and create the handler accounts in Supabase Auth using the emails in `data/handlers.json`. The project must sign access tokens with asymmetric keys.
+
 Open [the claims queue](http://localhost:5173) or [the API documentation](http://127.0.0.1:8000/docs).
 
 Set `OPENROUTER_API_KEY` in `.env`. The default is `deepseek/deepseek-v4.1-flash-1017` at low reasoning effort. Set `MODEL_NAME` in the project’s `.env` to select a tool-capable OpenRouter model. An empty or missing entry uses DeepSeek. Set the Langfuse public key, secret key and base URL to record each claim attempt in a session. Dispatch and evaluation work includes the run ID as a trace tag.
@@ -22,7 +24,7 @@ Use the Supabase session pooler URI in `DATABASE_URL` for the `undercover` schem
 
 Choose 1 to 25 claim agents and click **Start dispatch**. The run panel shows the work in submission order with outcomes, model cost and elapsed and claim working time. After a restart, start a new dispatch to resume eligible claims on their saved threads. Rate limits and timeouts get three tries in the same attempt. Work that exhausts these tries remains in progress. Other failed reviews get a fresh attempt. A second failed review goes to a handler.
 
-Open an approval waiting for sign-off, choose an eligible handler, and click **Sign off payment**. The claim moves to **In progress** until the agent records the simulated payment. The sign-off is saved even if the service is offline.
+Open an approval waiting for sign-off, sign in as Dana Whitfield, and click **Sign off payment**. The claim moves to **In progress** until the agent records the simulated payment. The sign-off is saved even if the service is offline.
 
 Use `uv run -m agent CLM-1001` to start or resume one named claim with the services running.
 
@@ -30,9 +32,15 @@ Use `uv run -m agent CLM-1001` to start or resume one named claim with the servi
 
 Choose the evaluation set or held-out set, the full set or its five tiny claims, then choose concurrency. Open a completed evaluation to see handler and agent outcomes, payouts, misses, reasons, cost and time. Evaluation copies have their own IDs. An approval that needs sign-off is scored on the amount the agent approved.
 
+## Configuration and improvement
+
+Use **Configuration** to inspect the current claim agent settings and compare instructions across versions. **Settings** shows the approval limit, improvement objectives, tolerances, budget, concurrency and model rates. Dana can change platform settings. Any signed-in handler can set this browser's theme.
+
+From **Improvement**, Dana can start a round, stop it or review proposals. A round records its starting settings and evaluates the current version if it needs a baseline. Configuration and recipe changes require approval. The backend compares a candidate's held-out scores before promoting it. **Scoreboard** shows the explanation judge's grades and cost alongside the claim agent measures. Free models run without the judge and cannot start improvement rounds.
+
 ## Reseed and verify
 
-`npm run seed` restores the 25 waiting queue claims and clears reviews, payments, activity, runs, scores and checkpoints for the selected database. Evaluations use fresh copies each time. Stop development services before reseeding.
+`npm run seed` restores the 25 waiting queue claims and clears reviews, payments, activity, runs, scores, improvement rounds and checkpoints, and restores version 1 of the configuration and recipe for the selected database. Evaluations use fresh copies each time. Stop development services before reseeding.
 
 `npm run check` runs the Python, TypeScript and Playwright checks. Automated checks use isolated SQLite files and scripted models. The test agent listens on port 8003.
 
@@ -62,3 +70,9 @@ Both DeepSeek evaluations appeared on the scoreboard with all measures. The queu
 The original swarm trial explicitly used `openai/gpt-6-luna`. Provider rate limits exhausted retries and prevented live decisions in that trial. The DeepSeek replay replaces it as the current verification result.
 
 On macOS, the full offline check passed with 60 Python tests, six dashboard tests and seven Playwright tests. The model test covers a conflicting shell value, an empty or missing setting, and an explicit model in the project file.
+
+### Improve verification
+
+The offline suite passed without an `.env` file in a temporary copy. It used scripted models, a local Supabase Auth stand-in, a local Jev stand-in and isolated SQLite. All nine browser tests passed, including sign-in, proposal rejection and approval, recipe approval, settings and theme persistence. The Python suite also covers timeout and grading gaps, version promotion, approval limits and budget cutoff.
+
+The hosted verification is in progress. Dana and Marcus authenticated against the hosted project, and Dana started a round through the dashboard after one Supabase reseed.

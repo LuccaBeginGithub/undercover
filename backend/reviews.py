@@ -8,6 +8,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Connection, select, text
 
 from backend import agent_client, evaluations, metrics, runs, schema, settlement, store
+from backend.auth import SignedIn
+from backend.configuration import current, for_run
+from backend.round_store import TERMINAL, can_start_claim
+from backend.round_store import read as read_round
 
 router = APIRouter(prefix="/api/claims/{claim_id}")
 agent_router = APIRouter(prefix="/api/agent")
@@ -100,7 +104,9 @@ def acquire(db: Connection, claim_id: str, run_id: str | None) -> dict | None:
     record = store.detail(db, claim_id)
     if record["status"] not in {"waiting", "in_progress"}:
         return None
-    if not eligible(db, claim_id, run_id):
+    if not eligible(db, claim_id, run_id) or (
+        run_id and not can_start_claim(db, run_id)
+    ):
         return None
     thread = db.scalar(
         select(schema.reviews.c.thread_id).where(schema.reviews.c.claim_id == claim_id)
@@ -111,6 +117,14 @@ def acquire(db: Connection, claim_id: str, run_id: str | None) -> dict | None:
         "thread_id": thread,
         "signoff": record["signoff"],
         "evaluation": record["evaluation_copy"],
+        "configuration": for_run(db, run_id) if run_id else current(db),
+        "round_id": db.scalar(
+            select(schema.run_versions.c.round_id).where(
+                schema.run_versions.c.run_id == run_id
+            )
+        )
+        if run_id
+        else None,
         "work_id": metrics.start(db, claim_id, thread, run_id),
     }
 
@@ -206,6 +220,17 @@ def write_activity(claim_id: str, activity: Activity) -> dict:
 def reserve_model_call(thread_id: str) -> dict:
     """Reserve one model call against the saved attempt's 30-call budget."""
     with store.database(write=True, serialized=False) as db:
+        round_id = db.execute(
+            text("""
+            SELECT v.round_id FROM claim_work_slices w
+            JOIN swarm_run_versions v ON v.run_id=w.run_id
+            WHERE w.thread_id=:thread AND w.finished_at IS NULL
+            ORDER BY w.started_at DESC LIMIT 1
+        """),
+            {"thread": thread_id},
+        ).scalar_one_or_none()
+        if round_id and read_round(db, round_id)["status"] in TERMINAL:
+            raise HTTPException(409, "The improvement round is closed.")
         count = db.execute(
             text("""INSERT INTO model_calls VALUES (:thread_id, 1)
             ON CONFLICT(thread_id) DO UPDATE SET calls=model_calls.calls+1
@@ -218,7 +243,7 @@ def reserve_model_call(thread_id: str) -> dict:
 
 
 @router.post("/run", operation_id="start_review", status_code=202)
-def start_review(claim_id: str, tasks: BackgroundTasks) -> dict:
+def start_review(claim_id: str, tasks: BackgroundTasks, _handler: SignedIn) -> dict:
     """Start a background review of one waiting claim."""
     with store.database(write=True) as db:
         store.lock_claim(db, claim_id)

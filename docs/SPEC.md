@@ -23,20 +23,28 @@ When an approval needs sign-off, the claim agent pauses. The handler's sign-off 
 
 Our goal is to handle claims straight through, as accurately as our handlers do.
 
+## Handler sign-in and improvements
+
+Handlers sign in with their UnderCover email and password. The system records the signed-in handler on actions that require approval. Senior handlers can approve held payouts, manage improvement rounds and change platform settings.
+
+The improver proposes versioned changes to the claim agent's instructions, model and reasoning effort, as well as its own recipe. Dana approves or rejects each proposal. Full evaluations and the explanation judge measure a candidate against the current version. The system keeps a candidate only when it meets the round's objectives and improves within its tolerances. Each round uses its starting settings and has a spending limit.
+
 ## What the team needs to see
 
 - The queue shows which claims are waiting, in progress, waiting for sign-off, decided or left for a handler.
 - Each dispatch's claims, outcomes, payouts awaiting sign-off, model cost and working time.
 - Each claim in full, with the agent's decision and its reasons.
 - The agent's steps as it works, including which wording and manual sections it read.
-- The claim agent's instructions, read only.
+- The claim agent's current configuration, earlier versions and their differences.
+- Improvement rounds with proposal reviews, held-out results, verdicts and spending.
+- The platform's settings, including approval limits and the objectives for improvement.
 - A scoreboard with evaluation accuracy, mistake cost, straight-through rate, model cost, time and claim comparisons.
 
 ## Rules
 
-- A payout over $1,000 needs a handler's sign-off. The agent can approve such a claim, but the payment waits until a handler signs off. The system must block the payment until then, even if the agent tries to pay.
+- A payout over the approval limit in effect when the decision was made needs a senior handler's sign-off. The initial limit is $1,000. The agent can approve such a claim, but the payment waits until a handler signs off. The system must block the payment until then, even if the agent tries to pay.
 - The policy wording is the contract. The claims manual governs how UnderCover interprets it, checks evidence and handles exceptions.
-- Our handlers' own decisions on these claims are in `data/evals/`. We use them to check the agent's work. The agent must never see them.
+- Handler decisions in `data/evals/` are used for scoring and grading. The claim agent sees only claim evidence. The improver can read handler decisions and reasons from the evaluation set and aggregate scores from the held-out set.
 - Amounts are in US dollars.
 
 ## Our records
@@ -45,6 +53,5 @@ Everything is in `data/`, described in `data/README.md`: the claims queue, the p
 
 ## Not for now
 
-- No sign-in. Everyone who uses the screens sees everything.
 - No real payments.
 - No messages to customers.

@@ -13,7 +13,9 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
+from agent import improver
 from agent import main as agent
+from agent.model_choice import DEFAULT_MODEL
 
 
 class PilotModel(BaseChatModel):
@@ -95,6 +97,25 @@ class PilotModel(BaseChatModel):
         return name, args
 
 
+class ImproverModel(PilotModel):
+    def claim_step(self, messages):
+        last = messages[-1]
+        if not isinstance(last, ToolMessage):
+            return "read_results", {}
+        if last.name == "read_results" or last.name == "propose_change" and "general rule" in str(last.content):
+            revised = last.name == "propose_change"
+            return "propose_change", {
+                "instructions": "Apply the policy wording and check all relevant receipts.",
+                "reason": "Revised general rule." if revised else "Initial change.",
+                "model": DEFAULT_MODEL, "reasoning_effort": "low",
+            }
+        if last.name == "propose_change":
+            return "run_evaluation", {}
+        if last.name == "run_evaluation":
+            return "propose_recipe", {"recipe": "Read results and propose a general rule.", "reason": "Simpler recipe."}
+        return None, {}
+
+
 def delay_signed_off_claims() -> None:
     run = agent.run
 
@@ -121,7 +142,10 @@ if __name__ == "__main__":
         os.environ["UNDERCOVER_DB"] = str(Path(directory) / "test.db")
         if options.agent:
             agent.model = PilotModel
+            improver.model = ImproverModel
             delay_signed_off_claims()
             uvicorn.run("agent.service:app", host="127.0.0.1", port=options.port)
         else:
+            os.environ["OPENROUTER_API_KEY"] = "test-judge-key"
+            os.environ["UNDERCOVER_JUDGE_URL"] = "http://127.0.0.1:8012"
             uvicorn.run("backend.main:app", host="127.0.0.1", port=options.port)

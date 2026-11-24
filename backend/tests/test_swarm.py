@@ -243,6 +243,8 @@ def test_stopped_runs_remain_visible(client, connected_agent):
         "model": "stub",
         "reasoning_effort": "low",
         "skip_claims": [],
+        "version": None,
+        "round_id": None,
     }
     assert client.post("/api/agent/runs", json=spec).status_code == 200
     assert client.get(f"{EVAL}/interrupted").json()["status"] == "running"

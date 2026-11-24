@@ -1,7 +1,13 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
-export default defineConfig({
+export default defineConfig(({ command, mode }) => ({
+  envDir:
+    command === "serve" &&
+    mode === "development" &&
+    process.env.UNDERCOVER_TEST !== "1"
+      ? ".."
+      : false,
   plugins: [react()],
   server: {
     proxy: {
@@ -16,4 +22,4 @@ export default defineConfig({
       thresholds: { statements: 80 },
     },
   },
-});
+}));

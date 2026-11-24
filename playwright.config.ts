@@ -10,8 +10,16 @@ export default defineConfig({
   use: { baseURL: dashboardURL },
   webServer: [
     {
+      command: "uv run -m uvicorn e2e.auth_server:app --port 8012",
+      url: "http://127.0.0.1:8012/auth/v1/.well-known/jwks.json",
+      reuseExistingServer: false,
+    },
+    {
       command: "uv run -m e2e.pilot_server --port 8011",
-      env: { UNDERCOVER_AGENT: "http://127.0.0.1:8003" },
+      env: {
+        UNDERCOVER_AGENT: "http://127.0.0.1:8003",
+        VITE_SUPABASE_URL: "http://127.0.0.1:8012",
+      },
       url: apiURL + "/api/health",
       reuseExistingServer: false,
     },
@@ -23,7 +31,12 @@ export default defineConfig({
     },
     {
       command: "npx vite dashboard --host 127.0.0.1 --port 5181 --strictPort",
-      env: { UNDERCOVER_API_URL: apiURL },
+      env: {
+        UNDERCOVER_API_URL: apiURL,
+        UNDERCOVER_TEST: "1",
+        VITE_SUPABASE_URL: "http://127.0.0.1:8012",
+        VITE_SUPABASE_PUBLISHABLE_KEY: "test-key",
+      },
       url: dashboardURL,
       reuseExistingServer: false,
     },

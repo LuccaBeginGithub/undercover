@@ -1,8 +1,10 @@
+import { signIn } from "./session";
 import { expect, test, type Page } from "@playwright/test";
 import type { Claim } from "../dashboard/src/claims";
 
 async function openAndReview(page: Page, id: string) {
   await page.goto("/");
+  await signIn(page);
   await page.getByRole("link", { name: id }).click();
   await page.getByRole("button", { name: "Start review" }).click();
 }
@@ -56,7 +58,6 @@ test("holds payment until a handler signs off", async ({ page }) => {
     data: { amount: 1000.01 },
   });
   expect(blocked.status()).toBe(409);
-  await page.getByLabel("Signing handler").selectOption("HND-01");
   const signoffResponse = page.waitForResponse((response) =>
     response.url().endsWith("/sign-off"),
   );

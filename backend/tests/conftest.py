@@ -1,12 +1,14 @@
 from contextlib import contextmanager
+from importlib import import_module
 
 import httpx
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from jwt import PyJWKClient
 
 from agent import main, service
-from backend import agent_client, agent_service
+from backend import agent_client, agent_service, auth
 
 
 @pytest.fixture
@@ -53,3 +55,25 @@ def connected_agent(monkeypatch):
 @pytest.fixture(autouse=True)
 def offline_notifications(monkeypatch):
     monkeypatch.setattr(agent_client, "notify", lambda _path: None)
+
+
+@pytest.fixture(autouse=True)
+def local_auth(monkeypatch):
+
+    fixture = import_module("e2e.auth_server")
+    keys = PyJWKClient(fixture.ISSUER)
+    monkeypatch.setattr(keys, "fetch_data", fixture.jwks)
+    monkeypatch.setattr(auth, "signing_keys", lambda: (fixture.ISSUER, keys))
+    initialize = TestClient.__init__
+
+    def signed_client(self, *args, **kwargs):
+        kwargs.setdefault(
+            "headers",
+            {
+                "Authorization": "Bearer "
+                + fixture.token("dana.whitfield@undercover.example")
+            },
+        )
+        initialize(self, *args, **kwargs)
+
+    monkeypatch.setattr(TestClient, "__init__", signed_client)

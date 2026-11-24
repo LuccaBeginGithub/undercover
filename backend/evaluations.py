@@ -8,7 +8,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy import Connection, select, text
 
-from backend import schema
+from backend import judge, schema
 
 PAYOUT_TOLERANCE_CENTS = 100
 
@@ -57,6 +57,26 @@ def seed(db: Connection, directory: Path) -> None:
                 for row in labels
             ],
         )
+
+
+def seed_references(db: Connection, directory: Path) -> None:
+    if db.scalar(select(schema.answer_references.c.claim_id).limit(1)) is not None:
+        return
+    for dataset, (_, labels_path) in SETS.items():
+        path = directory / "evals" / labels_path
+        if path.exists():
+            db.execute(
+                schema.answer_references.insert(),
+                [
+                    dict(
+                        claim_id=row["claim_id"],
+                        dataset=dataset,
+                        reason=row["reason"],
+                        reference=row["reference"],
+                    )
+                    for row in read(path)
+                ],
+            )
 
 
 def read(path: Path):
@@ -112,6 +132,9 @@ def compare(claim: dict, label: dict) -> dict:
         **claim,
         "source_id": label["source_id"],
         "handler_outcome": expected,
+        "handler_reason": label.get("reason"),
+        "handler_reference": label.get("reference"),
+        **(json.loads(label["grade"]) if label.get("grade") else judge.empty()),
         "handler_payout": expected_cents / 100,
         "agent_outcome": outcome,
         "payout": cents / 100,
@@ -125,9 +148,13 @@ def compare(claim: dict, label: dict) -> dict:
 def score(db: Connection, run: dict) -> dict:
     labels = db.execute(
         text("""
-        SELECT e.claim_id, e.source_id, a.outcome, a.cents
+        SELECT e.claim_id, e.source_id, a.outcome, a.cents, r.reason, r.reference,
+            g.value AS grade
         FROM evaluation_copies e JOIN evaluation_answer_keys a
         ON a.claim_id=e.source_id AND a.dataset=:dataset
+        LEFT JOIN evaluation_answer_references r
+            ON r.claim_id=e.source_id AND r.dataset=:dataset
+        LEFT JOIN evaluation_grades g ON g.claim_id=e.claim_id
         WHERE e.run_id=:run_id
     """),
         {"dataset": run["dataset"], "run_id": run["id"]},
@@ -135,7 +162,9 @@ def score(db: Connection, run: dict) -> dict:
     by_id = {row["claim_id"]: dict(row) for row in labels}
     items = [compare(item, by_id[item["claim_id"]]) for item in run["items"]]
     size = len(items) or 1
+    grades = [item["grade"] for item in items if item["grade"] is not None]
     scores = {
+        "grade": sum(grades) / len(grades) if grades else None,
         "decision_accuracy": sum(item["decision_match"] for item in items) / size,
         "accuracy": sum(item["match"] for item in items) / size,
         "cost_of_mistakes": sum(item["mistake_cost"] for item in items),
@@ -144,4 +173,9 @@ def score(db: Connection, run: dict) -> dict:
         "cost_per_claim": run["cost"] / size,
         "seconds_per_claim": run["claim_seconds"] / size,
     }
-    return {**run, "items": items, "scores": scores}
+    return {
+        **run,
+        "items": items,
+        "scores": scores,
+        "judge_cost": sum(item["judge_cost"] for item in items),
+    }

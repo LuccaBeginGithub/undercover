@@ -18,3 +18,13 @@ def claim_config(
             **({"langfuse_tags": [run_id]} if run_id else {}),
         }
     return config
+
+
+def improver_config(round_id: str) -> RunnableConfig:
+    config = claim_config("improvement", round_id)
+    if "metadata" in config:
+        config["metadata"] = {
+            "langfuse_session_id": round_id,
+            "langfuse_tags": [round_id],
+        }
+    return config

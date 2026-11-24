@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import Connection, text
 
 from backend import agent_client, references, schema, store
+from backend.auth import Senior
 
 router = APIRouter(prefix="/api/claims/{claim_id}")
 Money = Annotated[Decimal, Field(ge=0, decimal_places=2, max_digits=14)]
@@ -36,10 +37,6 @@ class Payment(BaseModel):
 class AgentDecision(Decision):
     manual_sections: list[int]
     calculation: Text
-
-
-class SignOff(BaseModel):
-    handler_id: Text
 
 
 def set_status(db: Connection, claim_id: str, status: str):
@@ -139,7 +136,7 @@ def pay(db: Connection, claim_id: str, cents: int) -> dict:
         return record
     handler = row["signing_handler"]
     held = row["status"] == "waiting_for_sign_off"
-    if handler is None and (held or cents > int(row["limit_cents"])):
+    if handler is None and held:
         raise HTTPException(409, "Handler sign-off is required.")
 
     paid_at = store.utc_now()
@@ -224,8 +221,8 @@ def write_signoff(db: Connection, claim_id: str, handler_id: str, signed_off_at:
 
 
 @router.post("/sign-off", operation_id="sign_off")
-def sign_off(claim_id: str, signoff: SignOff, tasks: BackgroundTasks) -> dict:
+def sign_off(claim_id: str, tasks: BackgroundTasks, handler: Senior) -> dict:
     """Save a handler's sign-off and notify the agent to resume."""
-    record = save_signoff(claim_id, signoff.handler_id)
+    record = save_signoff(claim_id, handler.handler_id)
     tasks.add_task(agent_client.notify, f"/claims/{claim_id}/resume")
     return record

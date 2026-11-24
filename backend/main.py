@@ -1,12 +1,23 @@
 """The UnderCover backend."""
 
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from fastapi import FastAPI
 from starlette.concurrency import run_in_threadpool
 
-from backend import metrics, payout_api, references, reviews, runs, settlement, store
+from backend import (
+    auth,
+    configuration,
+    configuration_api,
+    metrics,
+    payout_api,
+    references,
+    reviews,
+    round_api,
+    runs,
+    settlement,
+    store,
+)
 
 
 @asynccontextmanager
@@ -19,6 +30,10 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="UnderCover", lifespan=lifespan)
+app.include_router(auth.router)
+app.include_router(round_api.router)
+app.include_router(round_api.internal)
+app.include_router(configuration_api.router)
 app.include_router(settlement.router)
 app.include_router(payout_api.router)
 app.include_router(reviews.router)
@@ -59,7 +74,8 @@ def read_wording() -> str:
 @app.get("/api/instructions", operation_id="read_instructions")
 def read_instructions() -> str:
     """Read the claim agent's instructions."""
-    return Path(__file__).with_name("instructions.md").read_text(encoding="utf-8")
+    with store.database() as db:
+        return configuration.current(db)["instructions"]
 
 
 @app.get("/api/handlers", operation_id="list_handlers")

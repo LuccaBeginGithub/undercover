@@ -529,7 +529,7 @@ details:last-child {
   align-items: center;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --page: #04232e;
     --surface: #080e10;
     --ink: #cdd8db;
@@ -538,9 +538,21 @@ details:last-child {
     --wash: #142c31;
     --link: #68e5be;
   }
-  .top {
+  :root:not([data-theme="light"]) .top {
     background: #001b23;
   }
+}
+:root[data-theme="dark"] {
+  --page: #04232e;
+  --surface: #080e10;
+  --ink: #cdd8db;
+  --muted: #a4b6bc;
+  --line: #233b41;
+  --wash: #142c31;
+  --link: #68e5be;
+}
+:root[data-theme="dark"] .top {
+  background: #001b23;
 }
 @media (max-width: 760px) {
   main {
@@ -602,4 +614,104 @@ details:last-child {
 
 .queue-actions input[type="number"] {
   width: 4.5rem;
+}
+
+.signin {
+  max-width: 28rem;
+  margin: 12vh auto;
+}
+.signin form {
+  display: grid;
+  gap: 0.75rem;
+}
+.signin input {
+  padding: 0.65rem;
+}
+.session {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.page-title p {
+  color: var(--muted);
+  margin: 0.25rem 0 0;
+}
+.bar {
+  flex-wrap: wrap;
+}
+.bar nav {
+  flex-wrap: wrap;
+}
+.session button {
+  white-space: nowrap;
+}
+.numeric {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.settings-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 1rem;
+  border: 0;
+  padding: 0;
+}
+.settings-fields label,
+dialog label {
+  display: grid;
+  gap: 0.35rem;
+}
+.settings-fields input,
+dialog textarea {
+  background: var(--page);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  padding: 0.6rem;
+  width: 100%;
+}
+dialog {
+  width: min(34rem, calc(100% - 2rem));
+  border: 0;
+  border-radius: 1rem;
+  color: var(--ink);
+  background: var(--surface);
+  padding: 1.5rem;
+}
+dialog::backdrop {
+  background: #001b23a6;
+}
+.diff {
+  margin: 1rem 0 0;
+  padding: 0.75rem;
+  background: var(--page);
+  border-radius: 0.5rem;
+  overflow: auto;
+}
+.diff code {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: "JetBrains Mono", monospace;
+}
+.diff-add {
+  background: #06d6a02b;
+}
+.diff-remove {
+  background: #ef476f33;
+}
+.chart {
+  max-width: 48rem;
+  width: 100%;
+}
+.chart text {
+  fill: var(--ink);
+  font-size: 12px;
+}
+.accuracy-bar {
+  fill: #06d6a0;
+}
+.grade-bar {
+  fill: #ffc145;
 }
