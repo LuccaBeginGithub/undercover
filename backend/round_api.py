@@ -116,6 +116,22 @@ def review(round_id: str, action: Review, handler: Senior) -> dict:
     )
 
 
+@router.post(
+    "/improvement/{round_id}/resume", operation_id="resume_improvement", status_code=202
+)
+def resume(round_id: str, handler: Senior) -> dict:
+    """Resume a saved evaluation call that timed out before dispatch."""
+    return forward(f"/{round_id}/resume", {"handler_id": handler.handler_id})
+
+
+@internal.post("/{round_id}/resume", operation_id="reopen_improvement")
+def reopen(round_id: str, actor: Actor) -> dict:
+    """Reopen an approved round whose candidate evaluation never started."""
+    with store.database(write=True) as db:
+        round_store.reopen_before_evaluation(db, round_id, actor.handler_id)
+    return {"id": round_id}
+
+
 @router.post("/improvement/{round_id}/stop", operation_id="stop_improvement")
 def stop(round_id: str, handler: Senior) -> dict:
     """Stop a round and prevent it from recording further work."""
@@ -258,7 +274,7 @@ def fail(round_id: str) -> dict:
                 record
                 | {
                     "status": "stopped",
-                    "stop_reason": "The agent could not complete the round.",
+                    "stop_reason": round_store.TECHNICAL_STOP,
                 },
             )
     return {"ok": True}

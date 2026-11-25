@@ -121,9 +121,41 @@ class Worker:
             self.run_worker.submit(self.run_improvement, identifier, review)
             return identifier
 
-    def run_improvement(self, round_id: str, review: dict | None) -> None:
+    def resume_improvement(self, round_id: str, handler_id: str) -> str:
+        with self.lock:
+            if self.running:
+                raise HTTPException(409, f"{self.running} is already running.")
+            if not self.ready.is_set():
+                raise HTTPException(503, "The agent service is starting.")
+            if not improver.can_resume_evaluation(self.saver(), round_id):
+                raise HTTPException(
+                    409, "No saved evaluation read timeout can be resumed."
+                )
+            with main.backend() as client:
+                api = ImproverClient(client, round_id)
+                try:
+                    api.request("resume", {"handler_id": handler_id})
+                except httpx.HTTPStatusError as exc:
+                    raise HTTPException(
+                        exc.response.status_code, exc.response.json()["detail"]
+                    ) from exc
+            self.running = "An improvement round"
+            self.run_worker.submit(
+                self.run_improvement, round_id, None, resume_evaluation=True
+            )
+        return round_id
+
+    def run_improvement(
+        self, round_id: str, review: dict | None, *, resume_evaluation: bool = False
+    ) -> None:
         try:
-            improver.run(round_id, self.evaluate, self.saver(), review)
+            improver.run(
+                round_id,
+                self.evaluate,
+                self.saver(),
+                review,
+                resume_evaluation=resume_evaluation,
+            )
         finally:
             with self.lock:
                 self.running = None

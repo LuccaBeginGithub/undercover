@@ -124,21 +124,42 @@ def build(
     )
 
 
+def can_resume_evaluation(saver: BaseCheckpointSaver, round_id: str) -> bool:
+    """Require the saved evaluation tool call and its pending read timeout."""
+    saved = saver.get_tuple({"configurable": {"thread_id": round_id}})
+    if saved is None:
+        return False
+    messages = saved.checkpoint["channel_values"].get("messages", [])
+    last = messages[-1] if messages else None
+    return (
+        isinstance(last, AIMessage)
+        and [call["name"] for call in last.tool_calls] == ["run_evaluation"]
+        and any(
+            channel == "__error__" and str(error).startswith("ReadTimeout(")
+            for _, channel, error in saved.pending_writes or []
+        )
+    )
+
+
 def run(
     round_id: str,
     execute: Evaluate,
     saver: BaseCheckpointSaver,
     review: dict | None = None,
+    *,
+    resume_evaluation: bool = False,
 ) -> None:
     with main.backend() as client:
         api = ImproverClient(client, round_id)
         try:
-            if review is None:
+            if review is None and not resume_evaluation:
                 run_baseline(api, execute)
             state = api.status()
             graph = build(api, execute, saver, state["recipe"])
             config = improver_config(round_id)
-            if review is None:
+            if resume_evaluation:
+                result = graph.invoke(None, config, durability="sync")
+            elif review is None:
                 result = graph.invoke(
                     {"messages": [HumanMessage(content="Run the improvement recipe.")]},
                     config,

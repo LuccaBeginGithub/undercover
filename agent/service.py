@@ -59,3 +59,15 @@ def review_improvement(round_id: str, action: Resolve, request: Request) -> dict
             action.handler_id, round_id, action.model_dump(exclude={"handler_id"})
         )
     }
+
+
+@app.post(
+    "/improvement/{round_id}/resume",
+    operation_id="resume_improver_service",
+    status_code=202,
+)
+def resume_improvement(round_id: str, actor: Actor, request: Request) -> dict:
+    """Retry a saved evaluation tool call under the worker's normal lock."""
+    return {
+        "id": request.app.state.worker.resume_improvement(round_id, actor.handler_id)
+    }

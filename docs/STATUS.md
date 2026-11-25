@@ -73,7 +73,7 @@ On macOS, the full offline check passed with 60 Python tests, six dashboard test
 
 ### Improve verification
 
-The offline suite passed 74 Python tests, 12 dashboard tests and nine Playwright tests in a temporary copy without an `.env` file. It used scripted models, a local Supabase Auth stand-in, a local Jev stand-in and isolated SQLite. All nine browser tests passed, including sign-in, proposal rejection and approval, recipe approval, settings and theme persistence. The Python suite also covers timeout and grading gaps, version promotion, approval limits and budget cutoff.
+The offline suite passed 75 Python tests, 12 dashboard tests and nine Playwright tests in a temporary copy without an `.env` file. It used scripted models, a local Supabase Auth stand-in, a local Jev stand-in and isolated SQLite. All nine browser tests passed, including sign-in, proposal rejection and approval, recipe approval, settings and theme persistence. The Python suite also covers timeout and grading gaps, version promotion, approval limits and budget cutoff.
 
 Dana and Marcus authenticated against hosted Supabase. After one reseed Dana started the first round through the dashboard, rejected its first proposal and approved the revision. All three baseline evaluations used `deepseek/deepseek-v4.1-flash-1017` from `.env`. Each returned 25 decisions and 25 Jev grades.
 
@@ -85,7 +85,7 @@ Dana and Marcus authenticated against hosted Supabase. After one reseed Dana sta
 
 The second held-out run was 4 percentage points lower in accuracy, 0.1996 lower in grade, 15.12% higher in model cost per claim and 7.78% faster per claim. The accuracy difference was within the 10-point noise and tolerance. The grade change exceeded both 0.15 thresholds. Cost moved just beyond 15% noise and stayed within 100% tolerance. Time moved within 15% noise and 25% tolerance.
 
-The live baseline cost $0.142810, including Jev. The baseline evaluations each took about 7.5 to 8.6 minutes wall time. The first candidate scored 100% on the evaluation set, with 25 decisions, 23 graded reasons and an average grade of 1.7322. The held-out comparison determines its verdict. Langfuse returned the first round's improver session and evaluation observations carrying both the round and run tags. The remaining live checks are tracked in [the Improve plan](PLAN_IMPROVE.md).
+The live baseline cost $0.142810, including Jev. The baseline evaluations each took about 7.5 to 8.6 minutes wall time. The first candidate scored 100% on the evaluation set, with 25 decisions, 23 graded reasons and an average grade of 1.7322. Langfuse returned the first round's improver session and evaluation observations carrying both the round and run tags. The remaining live checks are tracked in [the Improve plan](PLAN_IMPROVE.md).
 
 Round one completed with the revised claim configuration rolled back and its recipe approved. Version 2 improved average held-out accuracy from 94% to 98% and average grade from 1.7582 to 1.8263. Model cost per claim rose from $0.001727 to $0.002310. Time per claim rose from 344.12 to 618.60 seconds, outside the 25% tolerance. Version 1 stayed current. Round spend was $0.313218. The second round was saved after the browser's first start request timed out and reused version 1's completed baseline.
 
@@ -97,4 +97,22 @@ The resumed N=25 dispatch finished the remaining 21 claims in 145.42 seconds. Ac
 
 Supabase issued some tokens one to two seconds ahead of the backend clock. The backend now accepts up to five seconds of skew on the issued-at timestamp and checks expiration strictly. With that fix loaded, the browser verified both hosted sessions. Marcus received 403 on sign-off and settings updates. Dana signed off CLM-1008 and saw its $2,240.00 simulated payment after 9.7 seconds. A direct database read found exactly one payment for the claim. Two other payouts are still held.
 
-Recorded spend was $0.369057 across the two rounds and the interrupted and resumed dispatch. Light and dark dashboard screenshots were reviewed, and the sign-in form fit at 390 and 1440 pixels. Round two's candidate evaluation and verdict remain open for live verification.
+Recorded spend was $0.369057 across the two rounds and the interrupted and resumed dispatch. Light and dark dashboard screenshots were reviewed, and the sign-in form fit at 390 and 1440 pixels. These figures are for the initial verification, before round two was resumed.
+
+### Round two recovery and verification
+
+The original LangGraph checkpoint `1f1e808b-598b-65d6-8008-4a6e9eb1c78c` has a pending `run_evaluation` tool call and `ReadTimeout('timed out')`. Langfuse trace `032da8c7ba4fd6f56723525e8810f366` records the error on that tool call after the model response completed. The improver's HTTP client expired while waiting for the local backend's response. The two preceding status reads returned 200, and the round saved no progress or candidate run. That places the failure at the budget preflight before the dispatcher or judge ran. The synchronous tool runs in the agent's background worker, separate from the backend serving its HTTP requests.
+
+The original budget operation rebuilt six scorecards from Supabase. A read-only replay on those records took 30 SQL calls and 7.296 seconds for this part of the preflight. The current aggregation returned the same $0.060369 estimate with three SQL calls in 0.597 seconds. The original trace did not include database spans, so it cannot distinguish a pool wait, network delay or slow query on the backend. Later pool errors occurred during the dispatch and are separate evidence. The backend HTTP timeout stayed at 130 seconds. The improver retries the read-only budget and validation requests once on transport failure and now logs the failing local route.
+
+Dana used the authenticated resume operation on the original round. The operation checks for a saved evaluation read timeout, a technical stop before dispatch, the original active configuration and recipe, and no competing work. It replays the pending tool on the same checkpoint thread and retains the approval and spending history. The existing configuration v1 baseline was reused. Round one was not rerun and the database was not reseeded.
+
+| Round two, configuration v3 | Accuracy | Decision accuracy | Mean claim time | Model cost | Judge grade |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Evaluation set | 92% | 96% | 261.94 s | $0.042124 | Unavailable |
+| Held-out set, first run | 100% | 100% | 233.31 s | $0.039854 | Unavailable |
+| Held-out set, second run | 96% | 100% | 243.93 s | $0.046113 | Unavailable |
+
+All three evaluation runs finished on `deepseek/deepseek-v4.1-flash-1017` at low effort. Average held-out accuracy rose from 94% for v1 to 98% for v3. Mean claim time fell from 344.12 to 238.62 seconds. The backend logged `ForbiddenResponseError` (HTTP 403) from OpenRouter's Decisions endpoint, leaving v3 without judge grades. The key metadata endpoint returned 200 and reported available credit. The provider's reason for denying the judge requests is unverified.
+
+Round two saved a `rolled_back` verdict under the brief's missing-grade rule and reached `finished`. Dana approved recipe v3 in the dashboard. Configuration v1 remains active. Round two cost $0.134563 including its initial attempt. Total recorded spend across the two rounds and dispatch attempts was $0.502567. Both rounds' improver spans appeared in their original Langfuse sessions. Samples from all nine evaluation runs carried the corresponding round and run tags. The live grading gap remains open separately from the recovered round lifecycle.

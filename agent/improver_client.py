@@ -1,6 +1,10 @@
 """Backend operations reserved for the improver."""
 
+import logging
+
 import httpx
+
+logger = logging.getLogger(__name__)
 
 
 class ImproverClient:
@@ -11,7 +15,12 @@ class ImproverClient:
     def request(
         self, action: str, data: dict | None = None, method: str = "POST"
     ) -> dict:
-        response = self.client.request(method, f"{self.path}/{action}", json=data)
+        path = f"{self.path}/{action}"
+        try:
+            response = self.client.request(method, path, json=data)
+        except httpx.TransportError as exc:
+            logger.warning("%s %s failed (%s).", method, path, type(exc).__name__)
+            raise
         response.raise_for_status()
         return response.json()
 

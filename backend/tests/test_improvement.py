@@ -87,6 +87,7 @@ def test_approval_routes_enforce_handler_permissions(client):
     actions = [
         ("POST", "/api/improvement", None),
         ("POST", "/api/improvement/round-test/stop", None),
+        ("POST", "/api/improvement/round-test/resume", None),
         (
             "POST",
             "/api/improvement/round-test/review",
@@ -494,3 +495,60 @@ def test_budget_preflight_retries_a_transport_timeout():
             {"version": 1, "dataset": "evaluation"},
         )
     assert calls == [ROUND + "/check-budget"] * 2
+
+
+def test_retries_saved_candidate_tool_call_without_reapproval(
+    client, connected_agent, monkeypatch
+):
+    monkeypatch.setattr(improver, "model", SCRIPT.ImproverModel)
+    attempts = []
+
+    def execute(_api, _worker, version, *, baseline):
+        attempts.append((version, baseline))
+        if baseline:
+            return True
+        if attempts.count((version, False)) == 1:
+            msg = "evaluation preflight timed out"
+            raise httpx.ReadTimeout(msg)
+        return False
+
+    def forward(path, data):
+        response = agent.post(f"/improvement{path}", json=data)
+        response.raise_for_status()
+        return response.json()
+
+    monkeypatch.setattr(improver, "evaluate_version", execute)
+    with connected_agent(client) as agent:
+        monkeypatch.setattr(round_api, "forward", forward)
+        round_id = client.post("/api/improvement").raise_for_status().json()["id"]
+        worker = service.app.state.worker
+        worker.run_worker.submit(lambda: None).result(timeout=6)
+        client.post(
+            f"/api/improvement/{round_id}/review",
+            json={"approved": True, "reason": ""},
+        ).raise_for_status()
+        worker.run_worker.submit(lambda: None).result(timeout=6)
+        record = client.get("/api/improvement").json()["rounds"][0]
+        assert record["status"] == "stopped"
+        assert record["verdict"] is None
+        assert improver.can_resume_evaluation(worker.saver(), round_id)
+
+    with connected_agent(client) as agent:
+        response = client.post(f"/api/improvement/{round_id}/resume")
+        assert response.status_code == 202, response.text
+        worker = service.app.state.worker
+        worker.run_worker.submit(lambda: None).result(timeout=6)
+        record = client.get("/api/improvement").json()["rounds"][0]
+        assert record["id"] == round_id
+        assert record["candidate"] == 2
+        assert len(record["reviews"]) == 1
+        assert record["recoveries"][0]["handler_id"] == "HND-01"
+        assert record["verdict"] == "rolled_back"
+        assert record["status"] == "waiting_recipe"
+        assert attempts == [(1, True), (2, False), (2, False)]
+        assert (
+            agent.post(
+                f"/improvement/{round_id}/resume", json={"handler_id": "HND-01"}
+            ).status_code
+            == 409
+        )

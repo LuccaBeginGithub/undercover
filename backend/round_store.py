@@ -8,6 +8,7 @@ from sqlalchemy import Connection, select, text
 
 from backend import configuration, schema, store
 
+TECHNICAL_STOP = "The agent could not complete the round."
 WAITING = {"waiting_change", "waiting_recipe"}
 TERMINAL = {"finished", "stopped"}
 
@@ -69,6 +70,53 @@ def open_round(db: Connection, round_id: str, handler_id: str) -> dict:
         schema.improvement_rounds.insert().values(id=round_id, value=json.dumps(record))
     )
     return record
+
+
+def reopen_before_evaluation(db: Connection, round_id: str, handler_id: str) -> None:
+    record = read(db, round_id)
+    if (
+        record["status"] != "stopped"
+        or record["stop_reason"] != TECHNICAL_STOP
+        or record["candidate"] is None
+        or record["progress"] != 0
+        or record["verdict"] is not None
+    ):
+        raise HTTPException(409, "This round cannot resume before evaluation.")
+    bindings = schema.run_versions
+    if (
+        db.scalar(
+            select(bindings.c.run_id)
+            .where(
+                bindings.c.round_id == round_id,
+                bindings.c.version == record["candidate"],
+            )
+            .limit(1)
+        )
+        is not None
+    ):
+        raise HTTPException(409, "The candidate already has an evaluation run.")
+    if (
+        any(row["status"] not in TERMINAL for row in history(db))
+        or db.scalar(
+            select(schema.runs.c.id).where(schema.runs.c.status == "running").limit(1)
+        )
+        is not None
+    ):
+        raise HTTPException(409, "Another round, dispatch or evaluation is active.")
+    if (
+        store.setting(db, "current_config") != record["baseline"]
+        or store.setting(db, "current_recipe") != record["recipe_version"]
+    ):
+        raise HTTPException(409, "The active configuration or recipe has changed.")
+    audit = record.get("recoveries", [])
+    audit.append(
+        {
+            "handler_id": handler_id,
+            "at": store.utc_now(),
+            "reason": record["stop_reason"],
+        }
+    )
+    save(db, record | {"status": "working", "stop_reason": None, "recoveries": audit})
 
 
 def require_open(record: dict) -> None:
