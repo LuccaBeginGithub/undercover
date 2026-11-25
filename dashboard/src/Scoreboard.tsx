@@ -21,6 +21,7 @@ interface Evaluation extends Omit<Run, "items"> {
   started_at: string;
   version?: number;
   judge_cost?: number;
+  judge_models?: string[];
   scores: {
     decision_accuracy: number;
     grade?: number | null;
@@ -260,6 +261,9 @@ function EvaluationResults({ run }: { readonly run: EvaluationDetail }) {
         {run.reasoning_effort} reasoning
         {run.version ? ` · Version ${String(run.version)}` : ""}
       </p>
+      {!!run.judge_models?.length && (
+        <p>Explanation judge · {run.judge_models.join(", ")}</p>
+      )}
       {run.missing_usage > 0 && (
         <p>Cost unavailable for {run.missing_usage} model replies.</p>
       )}

@@ -83,7 +83,7 @@ def decide(db: Connection, record: dict, complete: bool) -> dict:
         and len(after) >= HELD_OUT_RUNS
         and version_scores.evaluations(db, record["candidate"], "evaluation")
     ):
-        verdict, reason = version_scores.verdict(new, old, record["settings"])
+        verdict, reason = version_scores.compare(after, before, record["settings"])
     else:
         verdict, reason = "rolled_back", "The required evaluations did not finish."
     if verdict == "kept":

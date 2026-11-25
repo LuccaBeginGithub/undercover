@@ -18,6 +18,8 @@ Open [the claims queue](http://localhost:5173) or [the API documentation](http:/
 
 Set `OPENROUTER_API_KEY` in `.env`. The default is `deepseek/deepseek-v4.1-flash-1017` at low reasoning effort. Set `MODEL_NAME` in the project’s `.env` to select a tool-capable OpenRouter model. An empty or missing entry uses DeepSeek. Set the Langfuse public key, secret key and base URL to record each claim attempt in a session. Dispatch and evaluation work includes the run ID as a trace tag.
 
+The explanation judge defaults to `qwen/qwen3.7-plus` and can be set separately with `UNDERCOVER_JUDGE_MODEL`. Use [the regrading procedure](PROCESS.md#live-improvement-checks) to apply a replacement to saved evaluations.
+
 Use the Supabase session pooler URI in `DATABASE_URL` for the `undercover` schema. With `DATABASE_URL` unset, the stack uses `undercover.sqlite3`. Use `UNDERCOVER_DB` to select another SQLite file. The agent service defaults to `http://127.0.0.1:8002` and can be configured through `UNDERCOVER_AGENT`.
 
 ## Dispatch and sign-off
@@ -115,4 +117,23 @@ Dana used the authenticated resume operation on the original round. The operatio
 
 All three evaluation runs finished on `deepseek/deepseek-v4.1-flash-1017` at low effort. Average held-out accuracy rose from 94% for v1 to 98% for v3. Mean claim time fell from 344.12 to 238.62 seconds. The backend logged `ForbiddenResponseError` (HTTP 403) from OpenRouter's Decisions endpoint, leaving v3 without judge grades. The key metadata endpoint returned 200 and reported available credit. The provider's reason for denying the judge requests is unverified.
 
-Round two saved a `rolled_back` verdict under the brief's missing-grade rule and reached `finished`. Dana approved recipe v3 in the dashboard. Configuration v1 remains active. Round two cost $0.134563 including its initial attempt. Total recorded spend across the two rounds and dispatch attempts was $0.502567. Both rounds' improver spans appeared in their original Langfuse sessions. Samples from all nine evaluation runs carried the corresponding round and run tags. The live grading gap remains open separately from the recovered round lifecycle.
+Round two saved a `rolled_back` verdict under the brief's missing-grade rule and reached `finished`. Dana approved recipe v3 in the dashboard. Configuration v1 remains active. Round two cost $0.134563 including its initial attempt. Total recorded spend across the two rounds and dispatch attempts was $0.502567. Both rounds' improver spans appeared in their original Langfuse sessions. Samples from all nine evaluation runs carried the corresponding round and run tags.
+
+### Replacement judge verification
+
+Alibaba Qwen3.7 Plus replaced Jev. It matched the expected outcomes on six synthetic rubric checks, including equivalent wording, a wrong policy section and an instruction embedded in an explanation. Qwen then returned 25 valid grades for each saved v1 and v3 evaluation. The grader compared the explanations with the saved handler references. Its agreement with handler-assigned letter grades was unmeasured because the saved labels contain the reference answers.
+
+| Saved evaluation | v1 Qwen grade | v3 Qwen grade |
+| --- | ---: | ---: |
+| Evaluation set | 2.192 | 2.050 |
+| Held-out set, first run | 2.204 | 2.296 |
+| Held-out set, second run | 2.062 | 2.276 |
+| Held-out mean | 2.133 | 2.286 |
+
+The recheck applied round two's saved objectives, noise and tolerance. With Qwen grades on both sides, the rules would have kept v3. Held-out grade improved by 0.153 against 0.150 noise, and mean claim time fell 30.66% against 15% noise. Held-out accuracy rose from 94% to 98%, and mean claim model cost fell from $0.001727 to $0.001719. The original missing-grade rollback remains the recorded verdict. Supabase snapshots confirmed the original grades, rounds, versions, runs, decisions and payments were preserved. Configuration v1 and recipe v3 remain active.
+
+Qwen regrading cost $0.040993. An earlier DeepSeek V4 Pro pilot cost $0.081280 and is retained alongside the final Qwen results for audit. These totals cover the saved evaluations. The separate synthetic checks also used OpenRouter credits.
+
+Dana signed in against hosted Supabase and opened the first v3 held-out evaluation. The dashboard displayed Qwen3.7 Plus and all 25 letter grades in the light and dark themes.
+
+The full offline suite passed in a temporary copy without an `.env` file. It ran 77 Python tests, 12 dashboard tests and nine Playwright tests against isolated SQLite and local service stand-ins.

@@ -27,7 +27,7 @@ Our goal is to handle claims straight through, as accurately as our handlers do.
 
 Handlers sign in with their UnderCover email and password. The system records the signed-in handler on actions that require approval. Senior handlers can approve held payouts, manage improvement rounds and change platform settings.
 
-The improver proposes versioned changes to the claim agent's instructions, model and reasoning effort, as well as its own recipe. Dana approves or rejects each proposal. Full evaluations and the explanation judge measure a candidate against the current version. The system keeps a candidate only when it meets the round's objectives and improves within its tolerances. Each round uses its starting settings and has a spending limit.
+The improver proposes versioned changes to the claim agent's instructions, model and reasoning effort, as well as its own recipe. Dana approves or rejects each proposal. Full evaluations measure the candidate against the current version using the same explanation judge for both. The system keeps a candidate only when it meets the round's objectives and improves within its tolerances. Each round uses its starting settings and has a spending limit.
 
 ## What the team needs to see
 

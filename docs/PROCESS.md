@@ -37,6 +37,8 @@ Reseed Supabase once for the prescribed live suite. Start at three agents, stop 
 
 Verify handler sign-in and the OpenRouter key before the planned Supabase reseed. Run two rounds as Dana, including a rejected proposal, then one N=25 dispatch. Confirm a held payment requires Dana's sign-off, record actual spending, and report both held-out baseline results and Langfuse trace tags. The claim agent and improver use the project `.env` model setting.
 
+When testing a replacement judge, check it against examples with known rubric outcomes first. Use `uv run -m backend.regrade` with the IDs of the finished baseline and candidate evaluations to grade their saved explanations. A repeat picks up missing grades for the configured judge. The Scoreboard uses a recheck after all its claims have grades. Original grades and round verdicts are retained, and supplemental judge costs are tracked with the evaluation.
+
 ## Rules
 
 - Add tests with each change. Use SQLite and stub models. Load `.env` for development commands and keep test processes isolated from service credentials.

@@ -197,6 +197,12 @@ grades = Table(
     Column("claim_id", Text, ForeignKey("claims.id"), primary_key=True),
     Column("value", Text, nullable=False),
 )
+regrades = Table(
+    "evaluation_regrades",
+    metadata,
+    Column("run_id", Text, ForeignKey("swarm_runs.id"), primary_key=True),
+    Column("value", Text, nullable=False),
+)
 improvement_rounds = Table(
     "improvement_rounds",
     metadata,

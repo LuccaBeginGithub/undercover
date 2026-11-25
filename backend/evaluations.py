@@ -128,13 +128,16 @@ def compare(claim: dict, label: dict) -> dict:
     outcome = claim["outcome"] or "refer"
     cents = claim["cents"] or 0
     expected, expected_cents = label["outcome"], label["cents"]
+    grade = json.loads(label["grade"]) if label.get("grade") else judge.empty()
+    if grade.get("same_grounds") is not None:
+        grade.setdefault("judge_model", "typesafe/jev-1.13")
     return {
         **claim,
         "source_id": label["source_id"],
         "handler_outcome": expected,
         "handler_reason": label.get("reason"),
         "handler_reference": label.get("reference"),
-        **(json.loads(label["grade"]) if label.get("grade") else judge.empty()),
+        **grade,
         "handler_payout": expected_cents / 100,
         "agent_outcome": outcome,
         "payout": cents / 100,
@@ -143,6 +146,18 @@ def compare(claim: dict, label: dict) -> dict:
         and abs(cents - expected_cents) <= PAYOUT_TOLERANCE_CENTS,
         "mistake_cost": mistake_cents(outcome, cents, expected, expected_cents) / 100,
     }
+
+
+def regrade_records(db: Connection, run_id: str) -> dict:
+    value = db.scalar(
+        select(schema.regrades.c.value).where(schema.regrades.c.run_id == run_id)
+    )
+    if value is None:
+        return {}
+    record = json.loads(value)
+    if "checks" in record:
+        return record["checks"]
+    return {record["model"]: record}
 
 
 def score(db: Connection, run: dict) -> dict:
@@ -161,6 +176,15 @@ def score(db: Connection, run: dict) -> dict:
     ).mappings()
     by_id = {row["claim_id"]: dict(row) for row in labels}
     items = [compare(item, by_id[item["claim_id"]]) for item in run["items"]]
+    original_judge_cost = sum(item["judge_cost"] for item in items)
+    regrades = regrade_records(db, run["id"]) if run["status"] == "finished" else {}
+    regrade = regrades.get(judge.model_name())
+    if regrade and regrade["complete"]:
+        items = [item | regrade["grades"][item["claim_id"]] for item in items]
+    regrade_cost = sum(float(record["cost"]) for record in regrades.values())
+    judge_models = sorted(
+        {item["judge_model"] for item in items if item.get("judge_model")}
+    )
     size = len(items) or 1
     grades = [item["grade"] for item in items if item["grade"] is not None]
     scores = {
@@ -177,5 +201,7 @@ def score(db: Connection, run: dict) -> dict:
         **run,
         "items": items,
         "scores": scores,
-        "judge_cost": sum(item["judge_cost"] for item in items),
+        "judge_cost": original_judge_cost + regrade_cost,
+        "regrade_cost": regrade_cost,
+        "judge_models": judge_models,
     }

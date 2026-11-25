@@ -27,11 +27,11 @@ Move instructions, model and reasoning effort into backend-owned configuration v
 
 ## Phase 3. Add the backend judge and evaluation grades
 
-Add a dedicated backend module for Jev through OpenRouter's Decisions endpoint. Keep handler reference answers inside the backend. Grade each decided evaluation claim, calculate evaluation and version measures, and include judge cost in the evaluation. Use the lab's three questions and endpoint behavior while following the brief's timeouts and error handling.
+Use a dedicated backend module for the explanation judge. The lab's rubric supplies the criteria. Qwen3.7 Plus uses structured responses through OpenRouter Chat Completions. The backend grades each decided evaluation claim using its handler reference and includes the judge's model, grades and costs in the evaluation.
 
 - [x] Seeding tests verify evaluation labels include handler reason and policy reference. Scoring tests verify the claim agent cannot read handler answers, including through copy tools or its configuration endpoint.
-- [x] Stubbed judge tests verify state includes handler and agent decisions, reasons and references; the returned score is retained, the highest-probability grade determines the letter, and both checks remain probabilities and display as yes/no.
-- [x] Tests verify an undecided claim receives F without a judge request, a judge failure is marked ungraded and excluded from averages, and judge cost is recorded. Calls run in parallel, time out after 10 seconds and have SDK retries disabled.
+- [x] Stubbed judge tests verify the request includes both decisions, reasons and references. The expected value determines the numeric score, the highest-probability grade determines the letter, and both checks remain probabilities and display as yes or no.
+- [x] Tests verify an undecided claim receives F without a judge request, a judge failure is marked ungraded and excluded from averages, and judge cost is recorded. Calls run in parallel with a 10-second timeout and no automatic client retries.
 - [x] Hand-worked fixtures verify decision accuracy, grade, mistake cost, straight-through rate, cost and time measures, version comparison rules, and rollback when a required score is unavailable.
 - [x] Judge endpoint configuration is read once from the environment and tests point it at a local stand-in. `npm run check:python` passes without network or provider credentials.
 
@@ -56,7 +56,7 @@ Bring the existing dashboard pages to the Improve brief's enterprise standard in
 - [x] Playwright signs in, runs two improvement rounds as Dana, rejects the first proposal with a reason, approves the next and subsequent proposals, and verifies live progress, round history, before/after scores, verdict and cost. Configuration shows version history and diffs.
 - [x] After one `npm run seed`, verify the two rounds and an N=25 dispatch. Verify Marcus cannot sign off a held payout or change settings, then verify Dana can sign off the same payout and the simulated payment is recorded once. The dispatch check ran between the original stop and the recovery of round two.
 - [x] Langfuse API verification finds each round's improver activity in one session and its evaluation claim traces tagged by round and run. Report the observed difference between version 1's two held-out runs beside the configured noise and tolerance.
-- [ ] Verify live judge grades for configuration v3. OpenRouter's Decisions endpoint returned HTTP 403 during all three resumed evaluations. The saved workflow reached the brief's missing-grade rollback verdict.
+- [x] Verify live judge grades for configuration v3. Qwen3.7 Plus graded all 150 saved v1 and v3 decisions after passing six synthetic rubric checks. The same-judge comparison is recorded alongside the historical rollback.
 - [x] Record actual DeepSeek model, run results and spend. Do not apply the lab's GPT-6 Luna cost estimate. Never create or delete AWS resources.
 - [x] Update `docs/SPEC.md`, `docs/TECH_STACK.md`, `docs/PROCESS.md`, `docs/CODE_STANDARDS.md`, `docs/STATUS.md` and `data/README.md` to match the delivered behavior. Ensure `npm run check` passes with `.env` unavailable and the full suite uses only isolated stand-ins.
 
@@ -64,4 +64,4 @@ Bring the existing dashboard pages to the Improve brief's enterprise standard in
 
 One Supabase reseed was used. The first round completed, rolled back configuration v2 on the time tolerance and approved recipe v2. The second round originally stopped before evaluation with a local backend HTTP read timeout. Dana resumed its saved checkpoint with the existing v1 baseline and approved v3 candidate. All three remaining evaluation runs finished and the round rolled back v3 under the missing-grade rule. Dana approved recipe v3. The current configuration is v1.
 
-The dispatch recovered its remaining 21 claims after the database connection pool stalled. All 25 claims had saved decisions across the two dispatch runs. Marcus was denied and Dana signed off the same claim before one simulated payment was recorded. Scores, trace verification, spend, and the unresolved judge access error are recorded in [the run results](STATUS.md#round-two-recovery-and-verification).
+The dispatch recovered its remaining 21 claims after the database connection pool stalled. All 25 claims had saved decisions across the two dispatch runs. Marcus was denied and Dana signed off the same claim before one simulated payment was recorded. The stored Qwen grades and the result of applying the acceptance rules are in [the replacement judge results](STATUS.md#replacement-judge-verification).

@@ -61,14 +61,15 @@ def logout():
     pass
 
 
-@app.post("/api/alpha/decisions")
-def decisions():
+@app.post("/api/v1/chat/completions")
+def chat_completion(request: dict):
+    assessment = {
+        "grade_probabilities": {"F": 0.05, "C": 0.5, "B": 0.05, "A": 0.4},
+        "same_grounds": 0.7,
+        "same_section": 0.3,
+    }
     return {
-        "model": "typesafe/jev-1.13",
-        "answers": {
-            "grade": {"type": "score", "score": 1.7, "probabilities": {"0": 0.05, "1": 0.5, "2": 0.05, "3": 0.4}},
-            "same_grounds": {"type": "noul", "noul": 0.7},
-            "same_section": {"type": "noul", "noul": 0.3},
-        },
-        "usage": {"input_tokens": 10, "output_tokens": 1, "cost": 0.00001},
+        "model": request["model"],
+        "choices": [{"finish_reason": "stop", "message": {"content": json.dumps(assessment)}}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 1, "cost": 0.00001},
     }

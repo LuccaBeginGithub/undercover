@@ -57,6 +57,19 @@ def average(results: list[dict]) -> dict:
     }
 
 
+def compare(
+    candidate: list[dict], baseline: list[dict], settings: dict
+) -> tuple[str, str]:
+    judges = {
+        model
+        for result in baseline + candidate
+        for model in result.get("judge_models", [])
+    }
+    if len(judges) > 1:
+        return "rolled_back", "Held-out scores used different explanation judges."
+    return verdict(average(candidate), average(baseline), settings)
+
+
 def verdict(new: dict, old: dict, settings: dict) -> tuple[str, str]:
     if any(scores.get("grade") is None for scores in (new, old)):
         return "rolled_back", "A version has no held-out grade."

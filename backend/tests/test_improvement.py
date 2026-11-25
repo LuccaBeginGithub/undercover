@@ -2,20 +2,21 @@ import json
 from decimal import Decimal
 from importlib import import_module
 from pathlib import Path
-from types import SimpleNamespace
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from openrouter.components import DecisionsResponse
 
 from agent import improver, main, model_choice, service
 from agent.improver_client import ImproverClient
 from backend import (
     evaluation_costs,
+    evaluations,
     judge,
+    regrade,
     round_api,
     round_store,
+    runs,
     schema,
     store,
     version_scores,
@@ -320,6 +321,14 @@ def test_scores_and_promotion_rule(client):
         == "rolled_back"
     )
     assert version_scores.verdict(old, old, settings)[0] == "rolled_back"
+    baseline = [{"scores": old, "judge_models": ["example/previous-judge"]}]
+    candidate = [
+        {"scores": old | {"accuracy": 0.85}, "judge_models": [judge.DEFAULT_MODEL]}
+    ]
+    assert version_scores.compare(candidate, baseline, settings) == (
+        "rolled_back",
+        "Held-out scores used different explanation judges.",
+    )
     assert (
         version_scores.average([{"scores": old}, {"scores": old | {"grade": None}}])
         == old
@@ -327,26 +336,24 @@ def test_scores_and_promotion_rule(client):
 
 
 def test_judge_uses_highest_probability_and_preserves_cost(monkeypatch):
-    def create(**kwargs):
-        assert kwargs["timeout_ms"] == 10000
-        assert kwargs["retries"] is None
-        state = kwargs["state"]
+    def post(url, *, headers, timeout, **kwargs):
+        payload = kwargs["json"]
+        assert url.endswith("/api/v1/chat/completions")
+        assert headers["Authorization"] == "Bearer stub"
+        assert timeout == 10
+        assert payload["model"] == "example/judge"
+        assert payload["response_format"]["type"] == "json_schema"
+        assert payload["response_format"]["json_schema"]["strict"] is True
+        state = json.loads(payload["messages"][1]["content"])
         assert state["handler"]["reference"] == "Section 3"
         assert state["agent"]["section"] == "Section 3"
-        return DecisionsResponse.model_validate(LAB.decisions())
-
-    class FakeRouter:
-        def __init__(self, **_kwargs):
-            self.alpha = SimpleNamespace(decisions=SimpleNamespace(create=create))
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
+        return httpx.Response(
+            200, json=LAB.chat_completion(payload), request=httpx.Request("POST", url)
+        )
 
     monkeypatch.setenv("OPENROUTER_API_KEY", "stub")
-    monkeypatch.setattr(judge, "OpenRouter", FakeRouter)
+    monkeypatch.setenv("UNDERCOVER_JUDGE_MODEL", "example/judge")
+    monkeypatch.setattr(judge.httpx, "post", post)
     example = {
         "outcome": "approve",
         "reason": "Evidence.",
@@ -359,14 +366,97 @@ def test_judge_uses_highest_probability_and_preserves_cost(monkeypatch):
         [example, example | {"outcome": None}], model_choice.DEFAULT_MODEL
     )
     assert graded == {
-        "grade": 1.7,
+        "grade": pytest.approx(1.8),
         "letter": "C",
         "same_grounds": 0.7,
         "same_section": 0.3,
         "judge_cost": 0.00001,
+        "judge_model": "example/judge",
     }
     assert missing["letter"] == "F"
     assert judge.grade_batch([example], "openrouter/free")[0]["grade"] is None
+
+
+def test_malformed_judge_reply_keeps_usage_cost():
+    response = LAB.chat_completion({"model": judge.DEFAULT_MODEL})
+    content = response["choices"][0]["message"]
+    assessment = json.loads(content["content"])
+    assessment["grade_probabilities"]["A"] = 1
+    content["content"] = json.dumps(assessment)
+    assert judge.read_response(response, judge.DEFAULT_MODEL) == judge.empty(
+        cost=0.00001
+    )
+
+
+def test_regrade_resumes_missing_items_and_preserves_original_grade(
+    client, monkeypatch
+):
+    run_id = "saved-evaluation"
+    client.post(
+        "/api/agent/runs",
+        json={
+            "run_id": run_id,
+            "dataset": "held_out",
+            "tiny": True,
+            "concurrency": 1,
+            "model": model_choice.DEFAULT_MODEL,
+            "reasoning_effort": "low",
+            "version": 1,
+            "skip_claims": [],
+            "round_id": None,
+        },
+    ).raise_for_status()
+    path = f"/api/evaluations/{run_id}"
+    claim_id = client.get(path).json()["items"][0]["claim_id"]
+    original = judge.empty(cost=0.01) | {"grade": 1, "letter": "C"}
+    previous = {
+        "model": "example/pilot-judge",
+        "cost": "0.003",
+        "complete": True,
+        "grades": {claim_id: {"grade": 3}},
+    }
+    with store.database(write=True) as db:
+        runs.finish(db, run_id, "finished")
+        db.execute(
+            schema.regrades.insert().values(run_id=run_id, value=json.dumps(previous))
+        )
+        db.execute(
+            schema.grades.insert().values(claim_id=claim_id, value=json.dumps(original))
+        )
+
+    calls = []
+    assessed = judge.empty(cost=0.001) | {
+        "grade": 2,
+        "letter": "B",
+        "judge_model": judge.DEFAULT_MODEL,
+    }
+
+    def grade_batch(items, _model):
+        calls.append([item["claim_id"] for item in items])
+        return [
+            judge.empty(cost=0.002)
+            if len(calls) == 1 and item["claim_id"] == claim_id
+            else assessed
+            for item in items
+        ]
+
+    monkeypatch.setattr(judge, "grade_batch", grade_batch)
+    assert not regrade.regrade(run_id)["complete"]
+    assert client.get(path).json()["scores"]["grade"] == 1
+    assert regrade.regrade(run_id)["complete"]
+    result = client.get(path).json()
+    assert result["scores"]["grade"] == 2
+    assert result["judge_models"] == [judge.DEFAULT_MODEL]
+    assert result["regrade_cost"] == pytest.approx(0.010)
+    assert result["judge_cost"] == pytest.approx(0.020)
+    assert regrade.regrade(run_id)["complete"]
+    assert len(calls) == 2
+    assert calls[1] == [claim_id]
+    with store.database() as db:
+        raw = db.scalar(schema.grades.select().with_only_columns(schema.grades.c.value))
+        assert evaluations.regrade_records(db, run_id)[previous["model"]] == previous
+    assert raw is not None
+    assert json.loads(raw) == original
 
 
 def test_model_override_wins_over_version(client, monkeypatch, tmp_path: Path):
@@ -457,13 +547,12 @@ def test_version_scores_exclude_small_independent_or_stopped_runs(client, monkey
 
 
 def test_judge_outage_leaves_decided_claim_ungraded(monkeypatch):
-    def unavailable(_item):
-        msg = "Judge went offline"
-        raise judge.OpenRouterError(msg, httpx.Response(503, text=msg))
+    def unavailable(_item, _model):
+        raise httpx.ReadTimeout("Judge did not respond in time.")
 
     monkeypatch.setenv("OPENROUTER_API_KEY", "offline-test")
     monkeypatch.setattr(judge, "grade", unavailable)
-    assert judge.grade_one({"outcome": "approve"}) == judge.empty()
+    assert judge.grade_one({"outcome": "approve"}, judge.DEFAULT_MODEL) == judge.empty()
 
 
 def test_start_timeout_tells_the_handler_to_check_the_round(client, monkeypatch):
