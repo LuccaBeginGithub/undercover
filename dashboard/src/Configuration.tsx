@@ -1,6 +1,3 @@
-import { api, useResource } from "./api";
-import { Notice } from "./Shared";
-
 export interface Version {
   id: number;
   reason: string;
@@ -14,15 +11,27 @@ export interface Version {
   held_out?: { accuracy?: number; grade?: number | null };
 }
 
+export interface ClaimConfiguration extends Version {
+  instructions: string;
+  model: string;
+  reasoning_effort: string;
+}
+
 function diffClass(line: string) {
   if (line.startsWith("+")) return "diff-add";
   if (line.startsWith("-")) return "diff-remove";
   return undefined;
 }
 
-export function Diff({ value }: { readonly value: string }) {
+export function Diff({
+  value,
+  label = "Changes",
+}: {
+  readonly value: string;
+  readonly label?: string;
+}) {
   return (
-    <pre className="diff" aria-label="Changes">
+    <pre className="diff" aria-label={label}>
       {value.split("\n").map((line, index) => (
         <code key={String(index) + line} className={diffClass(line)}>
           {line || " "}
@@ -32,23 +41,9 @@ export function Diff({ value }: { readonly value: string }) {
   );
 }
 
-export function VersionList({
-  versions,
-  current,
-}: {
-  readonly versions: Version[];
-  readonly current?: number;
-}) {
-  return versions.map((version) => (
-    <details
-      className="panel"
-      key={version.id}
-      open={version.id === current ? true : undefined}
-    >
-      <summary>
-        Version {version.id}
-        {version.id === current ? " · Current" : ""}
-      </summary>
+export function VersionDetails({ version }: { readonly version: Version }) {
+  return (
+    <>
       <p>{version.reason}</p>
       {version.model && (
         <p>
@@ -61,37 +56,41 @@ export function VersionList({
           {new Date(version.approved_at).toLocaleString()}
         </p>
       )}
-      {version.held_out?.accuracy !== undefined && (
-        <p>
-          {(version.held_out.accuracy * 100).toFixed(1)}% held-out accuracy ·
-          Grade {version.held_out.grade?.toFixed(2) ?? "unavailable"}
-        </p>
-      )}
       <Diff
         value={version.diff || (version.instructions ?? version.recipe ?? "")}
       />
-    </details>
-  ));
+    </>
+  );
 }
 
-const load = () =>
-  api<{ current: number; versions: Version[] }>("configuration");
-
-export function Configuration() {
-  const { data, error, refresh } = useResource(load);
+export function CurrentConfiguration({
+  value,
+  showInstructions,
+}: {
+  readonly value: ClaimConfiguration;
+  readonly showInstructions: boolean;
+}) {
   return (
-    <div className="stack">
-      <header className="page-title">
+    <section className="panel" aria-labelledby="current-configuration">
+      <h2 id="current-configuration">Current configuration</h2>
+      <dl className="facts">
         <div>
-          <h1>Configuration</h1>
-          <p>
-            Review the current claim agent instructions and earlier versions.
-          </p>
+          <dt>Version</dt>
+          <dd className="identifier">{value.id}</dd>
         </div>
-      </header>
-      {error && <Notice message={error} retry={refresh} />}
-      {!data && !error && <p role="status">Loading configuration…</p>}
-      {data && <VersionList versions={data.versions} current={data.current} />}
-    </div>
+        <div>
+          <dt>Reasoning effort</dt>
+          <dd>{value.reasoning_effort}</dd>
+        </div>
+        <div>
+          <dt>Configured model</dt>
+          <dd>{value.model}</dd>
+        </div>
+      </dl>
+      <details open={showInstructions || undefined}>
+        <summary>Claim agent instructions</summary>
+        <Diff value={value.instructions} label="Instructions" />
+      </details>
+    </section>
   );
 }

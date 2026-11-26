@@ -34,13 +34,19 @@ Use `uv run -m agent CLM-1001` to start or resume one named claim with the servi
 
 Choose the evaluation set or held-out set, the full set or its five tiny claims, then choose concurrency. Open a completed evaluation to see handler and agent outcomes, payouts, misses, reasons, cost and time. Evaluation copies have their own IDs. An approval that needs sign-off is scored on the amount the agent approved.
 
-## Configuration and improvement
+## Agent Improvement
 
-Use **Configuration** to inspect the current claim agent settings and compare instructions across versions. **Settings** shows the approval limit, improvement objectives, tolerances, budget, concurrency and model rates. Dana can change platform settings. Any signed-in handler can set this browser's theme.
+Use **Agent Improvement** to see the active claim agent version, configured model and reasoning effort. Dana can start or stop a round and review proposals from the same page. The overview refreshes while a round is open. Use **Refresh** to check for work started in another session.
 
-From **Improvement**, Dana can start a round, stop it or review proposals. A round records its starting settings and evaluates the current version if it needs a baseline. Configuration and recipe changes require approval. The backend compares a candidate's held-out scores before promoting it. **Scoreboard** shows the explanation judge's grades and cost alongside the claim agent measures. Free models run without the judge and cannot start improvement rounds.
+Open **Configuration history** for each version's held-out accuracy, grade and verdict. Expand a version to see the change and its round's recorded comparison, review history and spending. Open **Improver recipe history** to review recipe changes. Both sections load on demand. Existing Configuration and Instructions bookmarks still open the workspace.
 
-The signed-in improvement overview, version history and recipe history reads are available for the combined workspace. The overview reads the current configuration and open round. The history read batches version scores and round spending. The Python suite passed 79 tests, including a query-count check and comparisons with saved regrades.
+A round records its starting settings and evaluates the current version if it needs a baseline. Configuration and recipe changes require approval. The backend compares a candidate's held-out scores before promoting it. **Scoreboard** shows the explanation judge's grades and cost alongside claim agent measures. Free models run without the judge and cannot start improvement rounds.
+
+**Settings** shows the approval limit, improvement objectives, tolerances, budget, concurrency and model rates. Dana can change platform settings. Any signed-in handler can set this browser's theme.
+
+In a read-only Supabase sample with warm connections, the overview took 0.59 seconds and three SQL statements. Opening configuration history separately took 8.27 seconds and seven statements. The legacy configuration read took 20.91 seconds and 42 statements in the same sample. The version accuracy, grades and exact round spending matched the previous reads.
+
+`npm run check` passed with 79 Python tests, 13 dashboard tests and nine Playwright tests. The scripted browser round exercised rejection, revision, both approvals, the saved verdict and the configuration diff. The workspace fit at 1,280 pixels in light mode and 390 pixels in dark mode.
 
 ## Reseed and verify
 

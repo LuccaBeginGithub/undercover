@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -29,6 +30,7 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   session.senior = true;
 });
 
@@ -143,32 +145,46 @@ const finished = {
     },
   ],
 };
+const configuration = {
+  id: 1,
+  model: "DeepSeek",
+  reasoning_effort: "low",
+  instructions: "Check the policy.",
+};
 
 it("shows the proposed diff and records rejection and approval", async () => {
-  const fetcher = vi.fn((_url: string, options?: RequestInit) =>
-    Promise.resolve(
-      Response.json(
-        options?.method === "POST"
-          ? {}
-          : {
-              enabled: true,
-              rounds: [round, finished],
-              recipes: [
-                {
-                  id: 1,
-                  recipe: "Read results.",
-                  diff: "",
-                  reason: "Initial version",
-                },
-              ],
+  const fetcher = vi.fn((url: string, options?: RequestInit) => {
+    if (options?.method === "POST") return Promise.resolve(Response.json({}));
+    if (url.endsWith("/history")) {
+      return Promise.resolve(
+        Response.json({
+          versions: [
+            {
+              id: 2,
+              held_out: { accuracy: 0.8, grade: 2.2 },
+              diff: "-Original\n+Revised",
             },
-      ),
-    ),
-  );
+          ],
+          rounds: [finished],
+        }),
+      );
+    }
+    return Promise.resolve(
+      Response.json({ current: configuration, round, enabled: true }),
+    );
+  });
   vi.stubGlobal("fetch", fetcher);
   render(<Improvement />);
   expect(await screen.findByText("Proposal", { exact: true })).toBeDefined();
-  expect(screen.getByRole("img")).toBeDefined();
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+    "/api/improvement/overview",
+  ]);
+  fireEvent.click(screen.getByText("Configuration history"));
+  const version = await screen.findByText("Version 2", { exact: false });
+  expect(version).toBeDefined();
+  expect(
+    screen.getByText("80.0% held-out accuracy · Grade 2.20"),
+  ).toBeDefined();
   expect(
     screen.getByText("Accuracy improved.", { exact: false }),
   ).toBeDefined();
@@ -206,18 +222,59 @@ it("shows empty history and reports a failed start", async () => {
               { detail: "A dispatch is already running." },
               { status: 409 },
             )
-          : Response.json({ enabled: true, rounds: [], recipes: [] }),
+          : Response.json({
+              current: configuration,
+              round: null,
+              enabled: true,
+            }),
       ),
     ),
   );
   render(<Improvement />);
-  expect(
-    await screen.findByText(
-      "Completed candidate evaluations will appear here.",
-    ),
-  ).toBeDefined();
+  expect(await screen.findByText("No round is open.")).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: "Start round" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
   expect(await screen.findByRole("alert")).toBeDefined();
   expect(screen.getByText("A dispatch is already running.")).toBeDefined();
+});
+
+it("loads each history independently and leaves the idle overview unpolled", async () => {
+  vi.useFakeTimers();
+  const fetcher = vi.fn((url: string) =>
+    Promise.resolve(
+      Response.json(
+        url.endsWith("/recipes")
+          ? { current: 1, versions: [{ id: 1, recipe: "Read results." }] }
+          : { current: configuration, round: null, enabled: true },
+      ),
+    ),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  render(<Improvement />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(screen.getByRole("button", { name: "Start round" })).toBeDefined();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  fetcher.mockResolvedValueOnce(
+    Response.json({ detail: "Recipe history unavailable." }, { status: 503 }),
+  );
+  fireEvent.click(screen.getByText("Improver recipe history"));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(screen.getByRole("alert").textContent).toContain(
+    "Recipe history unavailable.",
+  );
+  expect(screen.getByRole("button", { name: "Start round" })).toBeDefined();
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.getByText("Recipe 1 · Current")).toBeDefined();
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+    "/api/improvement/overview",
+    "/api/improvement/recipes",
+    "/api/improvement/recipes",
+  ]);
 });

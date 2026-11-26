@@ -31,13 +31,36 @@ test("signs out, saves settings, and persists the theme", async ({ page }) => {
 
 test("revises and approves a saved proposal", async ({ page }) => {
   test.setTimeout(150000);
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    requests.push(new URL(request.url()).pathname);
+  });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.emulateMedia({ colorScheme: "light" });
   await page.goto("/#improvement");
   await signIn(page);
+  await expect(
+    page.getByRole("heading", { name: "Agent Improvement" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Current configuration" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start round" })).toBeEnabled();
+  expect(requests).not.toContain("/api/improvement/history");
+  expect(requests).not.toContain("/api/improvement/recipes");
   await page.getByRole("button", { name: "Start round" }).click();
   await page.getByRole("button", { name: "Confirm", exact: true }).click();
   await expect(page.getByText("Configuration awaiting approval")).toBeVisible({
     timeout: 60000,
   });
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBe(1280);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBe(390);
   await page.getByRole("button", { name: "Reject proposal" }).click();
   await page.getByLabel("Reason for rejection").fill("Use a general rule.");
   await page.getByRole("button", { name: "Confirm", exact: true }).click();
@@ -49,9 +72,33 @@ test("revises and approves a saved proposal", async ({ page }) => {
   });
   await page.getByRole("button", { name: "Approve proposal" }).click();
   await page.getByRole("button", { name: "Confirm", exact: true }).click();
-  await expect(page.getByText("Finished", { exact: true })).toBeVisible();
-  await page.getByRole("link", { name: "Configuration", exact: true }).click();
+  await expect(page.getByText("No round is open.")).toBeVisible();
+  await page.getByText("Configuration history", { exact: true }).click();
+  const version = page
+    .locator("details")
+    .filter({
+      has: page
+        .locator("summary > .version-summary")
+        .filter({ hasText: "Version 2" }),
+    })
+    .last();
+  await version.locator("summary").first().click();
   await expect(
-    page.locator("summary").filter({ hasText: "Version 2" }),
+    version
+      .getByText("+Apply the policy wording and check all relevant receipts.", {
+        exact: true,
+      })
+      .filter({ visible: true }),
   ).toBeVisible();
+  await expect(version.locator("summary").first()).toContainText("Rolled back");
+  await expect(version.getByText("Finished", { exact: true })).toBeVisible();
+  await expect(version.getByRole("table")).toBeVisible();
+  expect(requests).not.toContain("/api/improvement/recipes");
+  await page.getByText("Improver recipe history", { exact: true }).click();
+  await expect(
+    page.getByText("Recipe 2 · Current", { exact: true }),
+  ).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBe(390);
 });

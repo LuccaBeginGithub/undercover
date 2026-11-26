@@ -6,7 +6,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import Connection, bindparam, select, text
+from sqlalchemy import Connection, and_, select, text
 
 from backend import judge, schema
 
@@ -165,22 +165,39 @@ def regrade_records(db: Connection, run_id: str) -> dict:
     return regrades_by_run(db, [run_id]).get(run_id, {})
 
 
-def labels_by_run(db: Connection, run_ids: list[str]) -> dict[str, dict]:
-    rows = db.execute(
-        text("""
-        SELECT e.run_id, e.claim_id, e.source_id, a.outcome, a.cents,
-            r.reason, r.reference, g.value AS grade
-        FROM evaluation_copies e JOIN swarm_runs s ON s.id=e.run_id
-        JOIN evaluation_answer_keys a ON a.claim_id=e.source_id AND a.dataset=s.dataset
-        LEFT JOIN evaluation_answer_references r
-            ON r.claim_id=e.source_id AND r.dataset=s.dataset
-        LEFT JOIN evaluation_grades g ON g.claim_id=e.claim_id
-        WHERE e.run_id IN :run_ids
-    """).bindparams(bindparam("run_ids", expanding=True)),
-        {"run_ids": run_ids},
-    ).mappings()
+def labels_by_run(
+    db: Connection, run_ids: list[str], *, with_explanations: bool = True
+) -> dict[str, dict]:
+    copy, run, key = schema.evaluation_copies, schema.runs, schema.answer_keys
+    grades, reference = schema.grades, schema.answer_references
+    query = (
+        select(
+            copy.c.run_id,
+            copy.c.claim_id,
+            copy.c.source_id,
+            key.c.outcome,
+            key.c.cents,
+            grades.c.value.label("grade"),
+        )
+        .select_from(copy)
+        .join(run, run.c.id == copy.c.run_id)
+        .join(
+            key,
+            and_(key.c.claim_id == copy.c.source_id, key.c.dataset == run.c.dataset),
+        )
+        .outerjoin(grades, grades.c.claim_id == copy.c.claim_id)
+        .where(copy.c.run_id.in_(run_ids))
+    )
+    if with_explanations:
+        query = query.outerjoin(
+            reference,
+            and_(
+                reference.c.claim_id == copy.c.source_id,
+                reference.c.dataset == run.c.dataset,
+            ),
+        ).add_columns(reference.c.reason, reference.c.reference)
     labels: dict[str, dict] = {}
-    for row in rows:
+    for row in db.execute(query).mappings():
         labels.setdefault(row["run_id"], {})[row["claim_id"]] = dict(row)
     return labels
 

@@ -132,18 +132,20 @@ function serve() {
     else if (url.endsWith("/handlers"))
       body = [{ handler_id: "H1", name: "Alex", can_approve_over_limit: true }];
     else if (url.endsWith("/claims")) body = [row];
-    else if (url.endsWith("/configuration"))
+    else if (url.endsWith("/improvement/overview"))
       body = {
-        current: 1,
-        versions: [
-          {
-            id: 1,
-            reason: "Initial version",
-            diff: "",
-            instructions: "Apply the policy wording.",
-          },
-        ],
+        current: {
+          id: 1,
+          reason: "Initial version",
+          instructions: "Apply the policy wording.",
+          model: "DeepSeek",
+          reasoning_effort: "low",
+        },
+        round: null,
+        enabled: true,
       };
+    else if (url.endsWith("/improvement/history"))
+      body = { versions: [], rounds: [] };
     else body = claim;
     return Promise.resolve(Response.json(body === undefined ? {} : body));
   });
@@ -169,6 +171,15 @@ it("opens the queue, filters it and displays instructions", async () => {
   route("instructions");
   expect(await screen.findByText("Apply the policy wording.")).toBeDefined();
   expect(screen.queryByRole("textbox")).toBeNull();
+  route("configuration");
+  expect(
+    (
+      await screen.findByRole("link", { name: "Agent Improvement" })
+    ).getAttribute("aria-current"),
+  ).toBe("page");
+  expect(
+    screen.getByText("Configuration history").closest("details")?.open,
+  ).toBe(true);
 });
 it("reads evidence, starts review and signs off a saved approval", async () => {
   serve();

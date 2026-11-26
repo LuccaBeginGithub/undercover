@@ -56,8 +56,8 @@ def held_out_history(db: Connection) -> dict[int, dict]:
     if not rows:
         return {}
     run_ids = [row.id for row in rows]
-    claims = runs.claim_rows(db, run_ids)
-    labels = scoring.labels_by_run(db, run_ids)
+    claims = runs.claim_rows(db, run_ids, with_explanations=False)
+    labels = scoring.labels_by_run(db, run_ids, with_explanations=False)
     regrades = scoring.regrades_by_run(db, run_ids)
     results: dict[int, list[dict]] = defaultdict(list)
     for run_id, version in rows:

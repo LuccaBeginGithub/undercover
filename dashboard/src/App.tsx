@@ -2,7 +2,6 @@ import { useSyncExternalStore } from "react";
 import { ClaimView } from "./ClaimView";
 import { Queue } from "./Queue";
 import { EvaluationPage, Scoreboard } from "./Scoreboard";
-import { Configuration } from "./Configuration";
 import { Improvement } from "./Improvement";
 import { SettingsPage } from "./Settings";
 import { auth, useHandler } from "./auth";
@@ -27,8 +26,10 @@ export function App() {
 const pages = {
   queue: { label: "Claims queue", render: () => <Queue /> },
   scoreboard: { label: "Scoreboard", render: () => <Scoreboard /> },
-  configuration: { label: "Configuration", render: () => <Configuration /> },
-  improvement: { label: "Improvement", render: () => <Improvement /> },
+  improvement: {
+    label: "Agent Improvement",
+    render: () => <Improvement />,
+  },
   settings: { label: "Settings", render: () => <SettingsPage /> },
 };
 type PageName = keyof typeof pages;
@@ -39,8 +40,18 @@ function routePage(route: string) {
     return { key: "queue", content: <ClaimView key={id} id={id} /> };
   if (prefix === "scoreboard" && id)
     return { key: "scoreboard", content: <EvaluationPage key={id} id={id} /> };
-  const key =
-    prefix === "instructions" ? "configuration" : (prefix as PageName);
+  if (prefix === "configuration" || prefix === "instructions")
+    return {
+      key: "improvement",
+      content: (
+        <Improvement
+          key={prefix}
+          showInstructions={prefix === "instructions"}
+          showVersions={prefix === "configuration"}
+        />
+      ),
+    };
+  const key = prefix as PageName;
   return Object.hasOwn(pages, key)
     ? { key, content: pages[key].render() }
     : { key: "queue", content: <Queue /> };

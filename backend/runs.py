@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import Connection, bindparam, select, text
+from sqlalchemy import Connection, case, func, select, text
 
 from backend import (
     agent_service,
@@ -112,23 +112,33 @@ def create(db: Connection, spec: RegisterRun) -> list[str]:
     return ids
 
 
-def claim_rows(db: Connection, run_ids: list[str]) -> dict[str, list[dict]]:
-    rows = db.execute(
-        text("""
-        SELECT m.run_id, m.claim_id, COALESCE(m.final_status,c.status) AS status,
-            CASE WHEN m.final_status IS NULL THEN d.outcome
-                 ELSE m.final_outcome END AS outcome,
-            CASE WHEN m.final_status IS NULL THEN d.cents
-                 ELSE m.final_cents END AS cents,
-            d.reason, d.section
-        FROM swarm_run_claims m JOIN claims c ON c.id=m.claim_id
-        LEFT JOIN decisions d ON d.claim_id=m.claim_id
-        WHERE m.run_id IN :run_ids ORDER BY m.run_id, m.position
-    """).bindparams(bindparam("run_ids", expanding=True)),
-        {"run_ids": run_ids},
-    ).mappings()
+def claim_rows(
+    db: Connection, run_ids: list[str], *, with_explanations: bool = True
+) -> dict[str, list[dict]]:
+    member, claim, decision = schema.run_claims, schema.claims, schema.decisions
+    pending = member.c.final_status.is_(None)
+    query = (
+        select(
+            member.c.run_id,
+            member.c.claim_id,
+            func.coalesce(member.c.final_status, claim.c.status).label("status"),
+            case((pending, decision.c.outcome), else_=member.c.final_outcome).label(
+                "outcome"
+            ),
+            case((pending, decision.c.cents), else_=member.c.final_cents).label(
+                "cents"
+            ),
+        )
+        .select_from(member)
+        .join(claim, claim.c.id == member.c.claim_id)
+        .outerjoin(decision, decision.c.claim_id == member.c.claim_id)
+        .where(member.c.run_id.in_(run_ids))
+        .order_by(member.c.run_id, member.c.position)
+    )
+    if with_explanations:
+        query = query.add_columns(decision.c.reason, decision.c.section)
     by_run: dict[str, list[dict]] = {}
-    for row in rows:
+    for row in db.execute(query).mappings():
         item = dict(row)
         by_run.setdefault(item.pop("run_id"), []).append(item)
     return by_run

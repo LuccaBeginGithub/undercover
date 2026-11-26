@@ -712,19 +712,45 @@ dialog::backdrop {
 .diff-remove {
   background: #ef476f33;
 }
-.chart {
-  max-width: 48rem;
-  width: 100%;
+.improvement {
+  grid-template-columns: minmax(0, 1fr);
 }
-.chart text {
-  fill: var(--ink);
-  font-size: 12px;
+.improvement-overview {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 18px;
 }
-.accuracy-bar {
-  fill: #06d6a0;
+.improvement-overview .queue-actions {
+  justify-content: flex-start;
 }
-.grade-bar {
-  fill: #ffc145;
+.round-status,
+.version-summary {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.8rem;
+}
+.round-details,
+.history-content {
+  margin-top: 1rem;
+}
+.history-panel > summary {
+  font-size: 1.1rem;
+}
+.version-scores {
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+.round-scores th,
+.round-scores td {
+  padding-inline: 0.6rem;
+}
+@media (max-width: 760px) {
+  .improvement-overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .session button {

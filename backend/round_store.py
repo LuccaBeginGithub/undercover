@@ -135,9 +135,33 @@ def require_open(record: dict) -> None:
         raise HTTPException(409, "This round is closed.")
 
 
+def postgres_spending(db: Connection, round_ids: list[str]) -> dict[str, Decimal]:
+    rows = db.execute(
+        text("""
+        SELECT round_id, SUM(cost) FROM (
+            SELECT v.round_id, CAST(u.cost AS NUMERIC) AS cost
+            FROM claim_model_usage u JOIN claim_work_slices w ON u.work_id=w.id
+            JOIN swarm_run_versions v ON v.run_id=w.run_id
+            WHERE v.round_id IN :ids AND u.cost IS NOT NULL
+            UNION ALL
+            SELECT v.round_id, CAST(CAST(g.value AS JSON)->>'judge_cost' AS NUMERIC)
+            FROM evaluation_grades g JOIN swarm_run_claims c ON c.claim_id=g.claim_id
+            JOIN swarm_run_versions v ON v.run_id=c.run_id
+            WHERE v.round_id IN :ids
+        ) AS charges GROUP BY round_id
+    """).bindparams(bindparam("ids", expanding=True)),
+        {"ids": round_ids},
+    )
+    return {round_id: cost for round_id, cost in rows}
+
+
 def spending(db: Connection, records: list[dict]) -> dict[str, Decimal]:
     costs = {record["id"]: Decimal(record["model_cost"]) for record in records}
     if not costs:
+        return costs
+    if db.dialect.name == "postgresql":
+        for round_id, cost in postgres_spending(db, list(costs)).items():
+            costs[round_id] += cost
         return costs
     totals = db.execute(
         text("""

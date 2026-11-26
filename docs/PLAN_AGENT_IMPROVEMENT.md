@@ -14,7 +14,7 @@ Give the dashboard a signed-in overview with the active configuration and the op
 
 Use one Agent Improvement navigation item. Show the current configuration and round actions first. Let handlers open version history and recipe history independently. The version list shows accuracy and grade once per version, with configuration changes, recorded round comparisons and spending available on expansion. Old dashboard links still reach the workspace. Refresh the overview while a round is open and reload visible history when the round state changes or a handler takes an action.
 
-- [ ] In the browser, the active version and round controls are usable before either history read starts. Old Configuration and Instructions links lead to the same workspace.
-- [ ] A handler can start a scripted round, reject a proposal, approve its revision, approve the recipe, and inspect the saved verdict and version diff on the same page.
-- [ ] Both history sections open independently, and the dashboard stops polling when there is no open round. Loading and retry states apply to the section being loaded.
-- [ ] The layout fits a laptop and a narrow viewport in light and dark mode. Run `npm run check` with stub services and record verification in `docs/STATUS.md`.
+- [x] In the browser, the active version and round controls are usable before either history read starts. Old Configuration and Instructions links lead to the same workspace.
+- [x] A handler can start a scripted round, reject a proposal, approve its revision, approve the recipe, and inspect the saved verdict and version diff on the same page.
+- [x] Both history sections open independently, and the dashboard stops polling when there is no open round. Loading and retry states apply to the section being loaded.
+- [x] The layout fits a laptop and a narrow viewport in light and dark mode. Run `npm run check` with stub services and record verification in `docs/STATUS.md`.

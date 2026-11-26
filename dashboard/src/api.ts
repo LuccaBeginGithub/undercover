@@ -25,6 +25,7 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
 export function useResource<T>(
   load: () => Promise<T>,
   interval: number | ((value?: T) => number) = 0,
+  requestKey?: string,
 ) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState("");
@@ -32,12 +33,12 @@ export function useResource<T>(
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
+    let lastResult: T | undefined;
     async function refresh() {
-      let result: T | undefined;
       try {
-        result = await load();
+        lastResult = await load();
         if (active) {
-          setData(result);
+          setData(lastResult);
           setError("");
         }
       } catch (e) {
@@ -47,7 +48,7 @@ export function useResource<T>(
           );
       } finally {
         const delay =
-          typeof interval === "function" ? interval(result) : interval;
+          typeof interval === "function" ? interval(lastResult) : interval;
         if (active && delay)
           timer = setTimeout(() => {
             void refresh();
@@ -59,7 +60,7 @@ export function useResource<T>(
       active = false;
       clearTimeout(timer);
     };
-  }, [load, interval, revision]);
+  }, [load, interval, revision, requestKey]);
   return {
     data,
     error,
