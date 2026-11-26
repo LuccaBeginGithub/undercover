@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import Connection, select, text
+from sqlalchemy import Connection, bindparam, select, text
 
 from backend import (
     agent_service,
@@ -112,11 +112,10 @@ def create(db: Connection, spec: RegisterRun) -> list[str]:
     return ids
 
 
-def items(db: Connection, run_id: str) -> list[dict]:
-    totals = metrics.summarize(db, run_id)
+def claim_rows(db: Connection, run_ids: list[str]) -> dict[str, list[dict]]:
     rows = db.execute(
         text("""
-        SELECT m.claim_id, COALESCE(m.final_status,c.status) AS status,
+        SELECT m.run_id, m.claim_id, COALESCE(m.final_status,c.status) AS status,
             CASE WHEN m.final_status IS NULL THEN d.outcome
                  ELSE m.final_outcome END AS outcome,
             CASE WHEN m.final_status IS NULL THEN d.cents
@@ -124,10 +123,20 @@ def items(db: Connection, run_id: str) -> list[dict]:
             d.reason, d.section
         FROM swarm_run_claims m JOIN claims c ON c.id=m.claim_id
         LEFT JOIN decisions d ON d.claim_id=m.claim_id
-        WHERE m.run_id=:run_id ORDER BY m.position
-    """),
-        {"run_id": run_id},
+        WHERE m.run_id IN :run_ids ORDER BY m.run_id, m.position
+    """).bindparams(bindparam("run_ids", expanding=True)),
+        {"run_ids": run_ids},
     ).mappings()
+    by_run: dict[str, list[dict]] = {}
+    for row in rows:
+        item = dict(row)
+        by_run.setdefault(item.pop("run_id"), []).append(item)
+    return by_run
+
+
+def items(db: Connection, run_id: str) -> list[dict]:
+    totals = metrics.summarize(db, run_id)
+    rows = claim_rows(db, [run_id]).get(run_id, [])
     return [
         dict(
             row,

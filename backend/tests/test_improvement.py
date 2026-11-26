@@ -6,6 +6,7 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import Connection, event
 
 from agent import improver, main, model_choice, service
 from agent.improver_client import ImproverClient
@@ -110,6 +111,105 @@ def test_approval_routes_enforce_handler_permissions(client):
                 == 401
             )
     assert client.get("/api/improvement").json()["rounds"] == []
+
+
+def test_workspace_reads_require_a_handler_and_show_the_open_round(client):
+    for section in ("overview", "history", "recipes"):
+        assert (
+            client.get(
+                f"/api/improvement/{section}", headers={"Authorization": ""}
+            ).status_code
+            == 401
+        )
+    overview = "/api/improvement/overview"
+    history = "/api/improvement/history"
+    assert client.get(overview).json()["round"] is None
+    assert client.get(overview).json()["current"]["id"] == 1
+    assert client.get("/api/improvement/recipes").json()["current"] == 1
+    open_round(client)
+    client.post(ROUND + "/change", json=change()).raise_for_status()
+    active = client.get(overview).json()["round"]
+    assert active["status"] == "waiting_change"
+    assert active["proposal"]["args"]["instructions"] == change()["instructions"]
+    assert client.get(history).json()["rounds"] == []
+    client.post("/api/improvement/round-test/stop").raise_for_status()
+    assert client.get(overview).json()["round"] is None
+    saved = client.get(history).json()["rounds"][0]
+    assert saved["status"] == "stopped"
+    assert saved["candidate"] is None
+
+
+def test_workspace_batches_saved_scores_and_round_costs(client):
+    open_round(client)
+    client.post(
+        "/api/agent/runs",
+        json={
+            "run_id": "full-held-out",
+            "dataset": "held_out",
+            "tiny": False,
+            "concurrency": 1,
+            "model": model_choice.DEFAULT_MODEL,
+            "reasoning_effort": "low",
+            "version": 1,
+            "skip_claims": [],
+            "round_id": "round-test",
+        },
+    ).raise_for_status()
+    path = "/api/evaluations/full-held-out"
+    claims = client.get(path).json()["items"]
+    with store.database(write=True) as db:
+        runs.finish(db, "full-held-out", "finished")
+        db.execute(
+            schema.grades.insert().values(
+                claim_id=claims[0]["claim_id"], value=json.dumps(judge.empty(cost=0.01))
+            )
+        )
+        db.execute(
+            schema.regrades.insert().values(
+                run_id="full-held-out",
+                value=json.dumps(
+                    {
+                        "model": judge.DEFAULT_MODEL,
+                        "cost": "0.03",
+                        "complete": True,
+                        "grades": {item["claim_id"]: {"grade": 2} for item in claims},
+                    }
+                ),
+            )
+        )
+    original = client.get(path).json()["scores"]
+    client.post("/api/improvement/round-test/stop").raise_for_status()
+    statements: list[str] = []
+
+    def count(_conn, _cursor, statement, *_args):
+        if statement.strip().upper().startswith("SELECT"):
+            statements.append(statement)
+
+    event.listen(Connection, "before_cursor_execute", count)
+    try:
+        value = client.get("/api/improvement/history").raise_for_status().json()
+        count_with_one_round = len(statements)
+        assert value["versions"][0]["held_out"] == {
+            key: original[key] for key in ("accuracy", "grade")
+        }
+        assert original["grade"] == 2
+        assert value["rounds"][0]["cost"] == 0.01
+
+        for index in range(3):
+            url = f"/api/improver/round-{index}"
+            client.post(url + "/open", json={"handler_id": "HND-01"}).raise_for_status()
+            client.post(url + "/change", json=change()).raise_for_status()
+            client.post(
+                url + "/resolve",
+                json={"approved": True, "reason": "", "handler_id": "HND-01"},
+            ).raise_for_status()
+            client.post(f"/api/improvement/round-{index}/stop").raise_for_status()
+        statements.clear()
+        value = client.get("/api/improvement/history").raise_for_status().json()
+        assert len(value["versions"]) == len(value["rounds"]) == 4
+        assert len(statements) == count_with_one_round <= 9
+    finally:
+        event.remove(Connection, "before_cursor_execute", count)
 
 
 def test_budget_and_before_verdict_stop(client):
@@ -544,6 +644,11 @@ def test_version_scores_exclude_small_independent_or_stopped_runs(client, monkey
     assert result["verdict"] == "kept"
     assert client.post("/api/improvement/round-test/stop").status_code == 200
     assert client.get("/api/configuration").json()["current"] == 2
+    assert client.get("/api/improvement/overview").json()["current"]["id"] == 2
+    record = client.get("/api/improvement/history").json()["rounds"][0]
+    assert record["verdict"] == "kept"
+    assert record["before"]["accuracy"] == 0.6
+    assert record["after"]["accuracy"] == 0.8
 
 
 def test_judge_outage_leaves_decided_claim_ungraded(monkeypatch):

@@ -1,29 +1,34 @@
 """Compare finished whole-set evaluations belonging to improvement rounds."""
 
+from collections import defaultdict
 from decimal import Decimal
 from statistics import mean
 
 from sqlalchemy import Connection, func, select
 
+from backend import evaluations as scoring
 from backend import runs, schema
 
 HIGHER = ("accuracy", "grade")
 LOWER = ("cost_per_claim", "seconds_per_claim")
 
 
-def full_version_runs(version: int):
+def full_round_runs():
     table = schema.runs
     binding = schema.run_versions
     return (
         select(table)
         .join(binding)
         .where(
-            binding.c.version == version,
             binding.c.round_id.is_not(None),
             table.c.status == "finished",
             table.c.tiny == 0,
         )
     )
+
+
+def full_version_runs(version: int):
+    return full_round_runs().where(schema.run_versions.c.version == version)
 
 
 def counts(db: Connection, version: int) -> dict[str, int]:
@@ -40,6 +45,31 @@ def evaluations(db: Connection, version: int, dataset: str) -> list[dict]:
         .order_by(table.c.started_at.desc(), table.c.id)
     ).mappings()
     return [runs.evaluation_result(db, dict(row), include_items=True) for row in rows]
+
+
+def held_out_history(db: Connection) -> dict[int, dict]:
+    rows = db.execute(
+        full_round_runs()
+        .with_only_columns(schema.runs.c.id, schema.run_versions.c.version)
+        .where(schema.runs.c.dataset == "held_out")
+    ).all()
+    if not rows:
+        return {}
+    run_ids = [row.id for row in rows]
+    claims = runs.claim_rows(db, run_ids)
+    labels = scoring.labels_by_run(db, run_ids)
+    regrades = scoring.regrades_by_run(db, run_ids)
+    results: dict[int, list[dict]] = defaultdict(list)
+    for run_id, version in rows:
+        items = [
+            scoring.compare(claim, labels[run_id][claim["claim_id"]])
+            for claim in claims.get(run_id, [])
+        ]
+        scores = scoring.accuracy_and_grade(
+            scoring.apply_regrade(items, regrades.get(run_id, {}))
+        )
+        results[version].append({"scores": scores})
+    return {version: average(scores) for version, scores in results.items()}
 
 
 def average(results: list[dict]) -> dict:

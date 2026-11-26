@@ -6,7 +6,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import Connection, select, text
+from sqlalchemy import Connection, bindparam, select, text
 
 from backend import judge, schema
 
@@ -148,49 +148,72 @@ def compare(claim: dict, label: dict) -> dict:
     }
 
 
-def regrade_records(db: Connection, run_id: str) -> dict:
-    value = db.scalar(
-        select(schema.regrades.c.value).where(schema.regrades.c.run_id == run_id)
-    )
-    if value is None:
-        return {}
+def read_regrade(value: str) -> dict:
     record = json.loads(value)
     if "checks" in record:
         return record["checks"]
     return {record["model"]: record}
 
 
-def score(db: Connection, run: dict) -> dict:
-    labels = db.execute(
+def regrades_by_run(db: Connection, run_ids: list[str]) -> dict[str, dict]:
+    table = schema.regrades
+    rows = db.execute(select(table).where(table.c.run_id.in_(run_ids)))
+    return {row.run_id: read_regrade(row.value) for row in rows}
+
+
+def regrade_records(db: Connection, run_id: str) -> dict:
+    return regrades_by_run(db, [run_id]).get(run_id, {})
+
+
+def labels_by_run(db: Connection, run_ids: list[str]) -> dict[str, dict]:
+    rows = db.execute(
         text("""
-        SELECT e.claim_id, e.source_id, a.outcome, a.cents, r.reason, r.reference,
-            g.value AS grade
-        FROM evaluation_copies e JOIN evaluation_answer_keys a
-        ON a.claim_id=e.source_id AND a.dataset=:dataset
+        SELECT e.run_id, e.claim_id, e.source_id, a.outcome, a.cents,
+            r.reason, r.reference, g.value AS grade
+        FROM evaluation_copies e JOIN swarm_runs s ON s.id=e.run_id
+        JOIN evaluation_answer_keys a ON a.claim_id=e.source_id AND a.dataset=s.dataset
         LEFT JOIN evaluation_answer_references r
-            ON r.claim_id=e.source_id AND r.dataset=:dataset
+            ON r.claim_id=e.source_id AND r.dataset=s.dataset
         LEFT JOIN evaluation_grades g ON g.claim_id=e.claim_id
-        WHERE e.run_id=:run_id
-    """),
-        {"dataset": run["dataset"], "run_id": run["id"]},
+        WHERE e.run_id IN :run_ids
+    """).bindparams(bindparam("run_ids", expanding=True)),
+        {"run_ids": run_ids},
     ).mappings()
-    by_id = {row["claim_id"]: dict(row) for row in labels}
+    labels: dict[str, dict] = {}
+    for row in rows:
+        labels.setdefault(row["run_id"], {})[row["claim_id"]] = dict(row)
+    return labels
+
+
+def apply_regrade(items: list[dict], regrades: dict) -> list[dict]:
+    regrade = regrades.get(judge.model_name())
+    if regrade and regrade["complete"]:
+        return [item | regrade["grades"][item["claim_id"]] for item in items]
+    return items
+
+
+def accuracy_and_grade(items: list[dict]) -> dict:
+    grades = [item["grade"] for item in items if item["grade"] is not None]
+    return {
+        "grade": sum(grades) / len(grades) if grades else None,
+        "accuracy": sum(item["match"] for item in items) / (len(items) or 1),
+    }
+
+
+def score(db: Connection, run: dict) -> dict:
+    by_id = labels_by_run(db, [run["id"]]).get(run["id"], {})
     items = [compare(item, by_id[item["claim_id"]]) for item in run["items"]]
     original_judge_cost = sum(item["judge_cost"] for item in items)
     regrades = regrade_records(db, run["id"]) if run["status"] == "finished" else {}
-    regrade = regrades.get(judge.model_name())
-    if regrade and regrade["complete"]:
-        items = [item | regrade["grades"][item["claim_id"]] for item in items]
+    items = apply_regrade(items, regrades)
     regrade_cost = sum(float(record["cost"]) for record in regrades.values())
     judge_models = sorted(
         {item["judge_model"] for item in items if item.get("judge_model")}
     )
     size = len(items) or 1
-    grades = [item["grade"] for item in items if item["grade"] is not None]
     scores = {
-        "grade": sum(grades) / len(grades) if grades else None,
+        **accuracy_and_grade(items),
         "decision_accuracy": sum(item["decision_match"] for item in items) / size,
-        "accuracy": sum(item["match"] for item in items) / size,
         "cost_of_mistakes": sum(item["mistake_cost"] for item in items),
         "straight_through": sum(item["agent_outcome"] != "refer" for item in items)
         / size,

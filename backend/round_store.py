@@ -4,7 +4,7 @@ import json
 from decimal import Decimal
 
 from fastapi import HTTPException
-from sqlalchemy import Connection, select, text
+from sqlalchemy import JSON, Connection, bindparam, cast, func, select, text
 
 from backend import configuration, schema, store
 
@@ -30,6 +30,17 @@ def history(db: Connection) -> list[dict]:
         for value in db.scalars(select(schema.improvement_rounds.c.value))
     )
     return sorted(records, key=lambda row: row["started_at"], reverse=True)
+
+
+def active(db: Connection) -> dict | None:
+    value = schema.improvement_rounds.c.value
+    status = (
+        cast(value, JSON)["status"].as_string()
+        if db.dialect.name == "postgresql"
+        else func.json_extract(value, "$.status")
+    )
+    record = db.scalar(select(value).where(status.not_in(TERMINAL)).limit(1))
+    return json.loads(record) if record is not None else None
 
 
 def save(db: Connection, record: dict) -> dict:
@@ -124,29 +135,36 @@ def require_open(record: dict) -> None:
         raise HTTPException(409, "This round is closed.")
 
 
-def spent(db: Connection, record: dict) -> Decimal:
+def spending(db: Connection, records: list[dict]) -> dict[str, Decimal]:
+    costs = {record["id"]: Decimal(record["model_cost"]) for record in records}
+    if not costs:
+        return costs
     totals = db.execute(
         text("""
-        SELECT u.cost FROM claim_model_usage u
+        SELECT v.round_id, u.cost FROM claim_model_usage u
         JOIN claim_work_slices w ON u.work_id=w.id
         JOIN swarm_run_versions v ON v.run_id=w.run_id
-        WHERE v.round_id=:id AND u.cost IS NOT NULL
-    """),
-        {"id": record["id"]},
-    ).scalars()
-    claim_cost = sum(map(Decimal, totals), Decimal(0))
+        WHERE v.round_id IN :ids AND u.cost IS NOT NULL
+    """).bindparams(bindparam("ids", expanding=True)),
+        {"ids": list(costs)},
+    )
+    for round_id, cost in totals:
+        costs[round_id] += Decimal(cost)
     grades = db.execute(
         text("""
-        SELECT g.value FROM evaluation_grades g
+        SELECT v.round_id, g.value FROM evaluation_grades g
         JOIN swarm_run_claims c ON c.claim_id=g.claim_id
-        JOIN swarm_run_versions v ON v.run_id=c.run_id WHERE v.round_id=:id
-    """),
-        {"id": record["id"]},
-    ).scalars()
-    judge_cost = sum(
-        (Decimal(str(json.loads(value)["judge_cost"])) for value in grades), Decimal(0)
+        JOIN swarm_run_versions v ON v.run_id=c.run_id WHERE v.round_id IN :ids
+    """).bindparams(bindparam("ids", expanding=True)),
+        {"ids": list(costs)},
     )
-    return Decimal(record["model_cost"]) + claim_cost + judge_cost
+    for round_id, value in grades:
+        costs[round_id] += Decimal(str(json.loads(value)["judge_cost"]))
+    return costs
+
+
+def spent(db: Connection, record: dict) -> Decimal:
+    return spending(db, [record])[record["id"]]
 
 
 def can_start_claim(db: Connection, run_id: str) -> bool:
@@ -160,5 +178,10 @@ def can_start_claim(db: Connection, run_id: str) -> bool:
     )
 
 
+def present_many(db: Connection, records: list[dict]) -> list[dict]:
+    costs = spending(db, records)
+    return [record | {"cost": float(costs[record["id"]])} for record in records]
+
+
 def present(db: Connection, record: dict) -> dict:
-    return {**record, "cost": float(spent(db, record))}
+    return present_many(db, [record])[0]

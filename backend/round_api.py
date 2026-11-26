@@ -15,6 +15,7 @@ from backend import (
     round_store,
     schema,
     store,
+    version_scores,
 )
 from backend.agent_client import agent_url
 from backend.auth import Senior, SignedIn
@@ -88,9 +89,53 @@ def improvement(_handler: SignedIn) -> dict:
     """Read round history and recipe versions."""
     with store.database() as db:
         return {
-            "rounds": [round_store.present(db, row) for row in round_store.history(db)],
+            "rounds": round_store.present_many(db, round_store.history(db)),
             "recipes": configuration.history(db, schema.recipe_versions, "recipe"),
             "enabled": not free_model(select_model()),
+        }
+
+
+@router.get("/improvement/overview", operation_id="read_improvement_overview")
+def overview(_handler: SignedIn) -> dict:
+    """Read the current configuration and the open round."""
+    with store.database() as db:
+        current = configuration.current(db)
+        active = round_store.active(db)
+        round_view = round_store.present(db, active) if active else None
+    return {
+        "current": current,
+        "round": round_view,
+        "enabled": not free_model(select_model()),
+    }
+
+
+@router.get("/improvement/history", operation_id="read_improvement_history")
+def history(_handler: SignedIn) -> dict:
+    """Read configuration versions with scores and completed rounds."""
+    with store.database() as db:
+        versions = configuration.history(db, schema.config_versions, "instructions")
+        scores = version_scores.held_out_history(db)
+        records = [
+            row
+            for row in round_store.history(db)
+            if row["status"] in round_store.TERMINAL
+        ]
+        rounds = round_store.present_many(db, records)
+    return {
+        "versions": [
+            item | {"held_out": scores.get(item["id"], {})} for item in versions
+        ],
+        "rounds": rounds,
+    }
+
+
+@router.get("/improvement/recipes", operation_id="read_improvement_recipes")
+def recipes(_handler: SignedIn) -> dict:
+    """Read the current improver recipe and its version history."""
+    with store.database() as db:
+        return {
+            "current": store.setting(db, "current_recipe"),
+            "versions": configuration.history(db, schema.recipe_versions, "recipe"),
         }
 
 

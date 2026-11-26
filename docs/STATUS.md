@@ -40,6 +40,8 @@ Use **Configuration** to inspect the current claim agent settings and compare in
 
 From **Improvement**, Dana can start a round, stop it or review proposals. A round records its starting settings and evaluates the current version if it needs a baseline. Configuration and recipe changes require approval. The backend compares a candidate's held-out scores before promoting it. **Scoreboard** shows the explanation judge's grades and cost alongside the claim agent measures. Free models run without the judge and cannot start improvement rounds.
 
+The signed-in improvement overview, version history and recipe history reads are available for the combined workspace. The overview reads the current configuration and open round. The history read batches version scores and round spending. The Python suite passed 79 tests, including a query-count check and comparisons with saved regrades.
+
 ## Reseed and verify
 
 `npm run seed` restores the 25 waiting queue claims and clears reviews, payments, activity, runs, scores, improvement rounds and checkpoints, and restores version 1 of the configuration and recipe for the selected database. Evaluations use fresh copies each time. Stop development services before reseeding.
