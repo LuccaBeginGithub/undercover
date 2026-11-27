@@ -196,6 +196,11 @@ def upgrade_columns(db: Connection) -> None:
         db.exec_driver_sql("ALTER TABLE decisions ADD COLUMN hold_reason TEXT")
     if all(c["name"] != "detail" for c in inspect(db).get_columns("activity")):
         db.exec_driver_sql("ALTER TABLE activity ADD COLUMN detail TEXT")
+    columns = inspect(db).get_columns("decision_references")
+    if all(column["name"] != "calculation_json" for column in columns):
+        db.exec_driver_sql(
+            "ALTER TABLE decision_references ADD COLUMN calculation_json TEXT"
+        )
 
 
 def prepare_governance(db: Connection) -> dict:
@@ -265,6 +270,7 @@ def detail_row(db: Connection, claim_id: str):
                 d.outcome, d.cents AS decision_cents, d.reason, d.approval_limit_cents,
                 d.hold_reason,
                 d.section, r.manual_version, r.manual_sections, r.calculation,
+                r.calculation_json,
                 r.decided_at, r.decided_by, p.cents AS paid_cents, p.paid_at,
                 p.handler_id AS payment_handler, s.handler_id AS signing_handler,
                 s.signed_off_at,
@@ -292,6 +298,7 @@ def decision_detail(row: RowMapping) -> dict | None:
     if row["outcome"] is None:
         return None
     decision = {key: row[key] for key in ("outcome", "reason", "section")}
+    decision["decision"] = row["outcome"]
     decision["payout"] = row["decision_cents"] / 100
     if row["hold_reason"]:
         decision["hold_reason"] = row["hold_reason"]
@@ -301,13 +308,19 @@ def decision_detail(row: RowMapping) -> dict | None:
                 key: row[key]
                 for key in (
                     "manual_version",
-                    "calculation",
                     "decided_at",
                     "decided_by",
                 )
             }
         )
         decision["manual_sections"] = json.loads(row["manual_sections"])
+        decision["calculation"] = (
+            json.loads(row["calculation_json"])
+            if row["calculation_json"]
+            else row["calculation"] or None
+        )
+    decision["signed_off_by"] = row["signing_handler"]
+    decision["signed_off_at"] = row["signed_off_at"]
     return decision
 
 

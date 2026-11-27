@@ -190,9 +190,19 @@ class ClaimReview:
         self.report(f"Completed model call {number}.")
         return {"messages": [reply]}
 
-    def record(self, state: ClaimState) -> dict:
+    def record(self, state: ClaimState, config: RunnableConfig) -> dict:
+        version = config.get("configurable", {}).get("configuration_version")
+        if version is None:
+            response = self.client.get("/api/agent/configuration")
+            response.raise_for_status()
+            version = response.json()["id"]
+        draft = dict(state.get("draft") or {})
+        draft.pop("calculation", None)  # Earlier checkpoints stored agent prose.
         try:
-            record = self.route.app("record_decision", state.get("draft") or {})
+            record = self.route.app(
+                "record_decision",
+                draft | {"decided_by": f"UnderCover Agent v{version}"},
+            )
         except ToolRefusal as error:
             return {
                 "draft": None,

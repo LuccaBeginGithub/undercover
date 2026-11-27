@@ -120,9 +120,10 @@ def run(
         )
         config = claim_config(claim_id, thread_id, saved.run_id if saved else None)
         if saved and saved.configuration:
-            config.setdefault("configurable", {})["instructions"] = saved.configuration[
-                "instructions"
-            ]
+            config.setdefault("configurable", {}).update(
+                instructions=saved.configuration["instructions"],
+                configuration_version=saved.configuration["id"],
+            )
         if (
             saved
             and saved.round_id

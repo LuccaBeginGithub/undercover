@@ -66,6 +66,7 @@ decision_references = Table(
     Column("manual_version", Text, nullable=False),
     Column("manual_sections", Text, nullable=False),
     Column("calculation", Text, nullable=False),
+    Column("calculation_json", Text),
     Column("decided_by", Text, nullable=False),
     Column("decided_at", Text, server_default=timestamp),
 )
@@ -74,6 +75,14 @@ reviews = Table(
     metadata,
     Column("claim_id", Text, ForeignKey("claims.id"), primary_key=True),
     Column("thread_id", Text, unique=True, nullable=False),
+)
+payout_calculations = Table(
+    "payout_calculations",
+    metadata,
+    Column("thread_id", Text, primary_key=True),
+    Column("claim_id", Text, ForeignKey("claims.id"), nullable=False),
+    Column("cents", BigInteger, nullable=False),
+    Column("lines", Text, nullable=False),
 )
 model_calls = Table(
     "model_calls",

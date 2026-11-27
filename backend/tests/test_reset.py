@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from backend import reset, store
 from backend.main import app
+from backend.tests.claim_fixture import stage_payout
 
 CLAIM = "/api/claims/CLM-1001"
 
@@ -19,6 +20,7 @@ def test_reset_reseeds_claims(tmp_path, monkeypatch, capsys):
                 "UPDATE claims SET status='in_progress' WHERE id='CLM-1001'"
             )
             db.exec_driver_sql("CREATE TABLE queue_items (claim_id TEXT)")
+        stage_payout("CLM-1001", 420)
         decision = client.post(
             CLAIM + "/decision",
             json={
@@ -26,6 +28,8 @@ def test_reset_reseeds_claims(tmp_path, monkeypatch, capsys):
                 "payout": 420,
                 "reason": "The delay is covered. The receipts support the expenses.",
                 "section": "Section 3",
+                "manual_sections": [6],
+                "decided_by": "UnderCover Agent v1",
             },
         )
         assert decision.status_code == 200

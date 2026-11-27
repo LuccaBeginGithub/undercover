@@ -20,7 +20,6 @@ from undercover_core.tool_contracts import (
 
 class DecisionBasis(TypedDict):
     manual_sections: list[int]
-    calculation: str
 
 
 def payout_tool(route: ClaimRoute, on_step: Callable[[str], None]):
@@ -58,13 +57,13 @@ class DraftDecision(TypedDict):
 def record_decision(
     decision: DraftDecision, call_id: Annotated[str, InjectedToolCallId]
 ) -> Command:
-    """Submit the decision, USD payout, reason, wording citation and calculation."""
+    """Submit the decision, USD payout, reason and numbered reference citations."""
     draft = {
         "outcome": decision["outcome"],
         "payout": decision["payout"],
         "reason": decision["reason"],
         "section": decision["section"],
-        **decision["basis"],
+        "manual_sections": decision["basis"]["manual_sections"],
     }
     return Command(
         update={

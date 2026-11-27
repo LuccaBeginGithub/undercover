@@ -38,8 +38,8 @@ Change seed and upgrade logic to import context plans and the versioned wording 
 
 Save the latest authoritative payout calculation for each active review attempt. In the claim transaction, compare an approval’s amount to that calculation in cents and prevent a later calculation or retry from altering a saved decision. Have the wrapper supply the configuration version in `decided_by`; the security referral supplies its fixed attribution. Persist the decision, USD payout, calculation lines, citations, reason, maker, UTC decision time, applicable manual version, and linked sign-off fields. Use the data dictionary names and adapt existing readers for legacy fields. Normalize current routes and fixture helpers onto these rules.
 
-- [ ] Missing or blank reason, section or maker, zero approval, and nonzero decline/referral return section 14 errors before claim lookup. Missing or stale calculation and mismatched amounts return explanatory 422 responses. Correcting a submission on the same review can succeed. Replaying an identical decision is idempotent.
-- [ ] A valid approval records the backend’s calculation and the matching payout. A decline, ordinary referral and security referral have no calculation. Existing decisions keep their original manual versions and legacy calculation text. Verify new records carry the manual version from the database and sign-off adds the right handler and time.
+- [x] Missing or blank reason, section or maker, zero approval, and nonzero decline/referral return section 14 errors before claim lookup. Missing or stale calculation and mismatched amounts return explanatory 422 responses. Correcting a submission on the same review can succeed. Replaying an identical decision is idempotent.
+- [x] A valid approval records the backend’s calculation and the matching payout. A decline, ordinary referral and security referral have no calculation. Existing decisions keep their original manual versions and legacy calculation text. Verify new records carry the manual version from the database and sign-off adds the right handler and time.
 
 ## Phase 4. Remember earlier claims for the same customer
 

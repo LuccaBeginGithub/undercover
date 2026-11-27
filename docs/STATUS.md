@@ -179,3 +179,7 @@ Qwen regrading cost $0.040993. An earlier DeepSeek V4 Pro pilot cost $0.081280 a
 Dana signed in against hosted Supabase and opened the first v3 held-out evaluation. The dashboard displayed Qwen3.7 Plus and all 25 letter grades in the light and dark themes.
 
 The full offline suite passed in a temporary copy without an `.env` file. It ran 77 Python tests, 12 dashboard tests and nine Playwright tests against isolated SQLite and local service stand-ins.
+### Context decision records
+
+Approvals use the matching backend calculation from the active review thread. The claim keeps its saved calculation, wording and manual citations, manual version, UTC decision time, configuration version and any later sign-off. Existing decision records keep their original calculation text and manual version.
+

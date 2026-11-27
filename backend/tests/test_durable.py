@@ -3,7 +3,6 @@ import sqlite3
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
@@ -12,12 +11,13 @@ from agent import graph, main
 from agent.checkpoints import open_saver
 from backend import agent_client, reviews, store
 from backend.main import app
+from backend.tests.claim_fixture import CalculatingModel, stage_payout
 
 CLAIM = "/api/claims/CLM-1001"
 NOTIFY = agent_client.notify
 
 
-class ScriptedModel(GenericFakeChatModel):
+class ScriptedModel(CalculatingModel):
     def bind_tools(self, tools, **kwargs):
         assert "pay_claim" not in {tool.name for tool in tools}
         return self
@@ -39,7 +39,7 @@ def approval(amount):
                 "payout": amount,
                 "section": "Section 3",
                 "reason": "The delay qualifies. Receipts support the claimed expenses.",
-                "basis": {"manual_sections": [6], "calculation": "Covered expenses."},
+                "basis": {"manual_sections": [6]},
             }
         },
     )
@@ -175,6 +175,9 @@ def test_existing_sqlite_history(tmp_path, monkeypatch):
             CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT);
             CREATE TABLE decisions(claim_id TEXT PRIMARY KEY, outcome TEXT,
                 cents INTEGER, reason TEXT, section TEXT);
+            CREATE TABLE decision_references(claim_id TEXT PRIMARY KEY,
+                manual_version TEXT, manual_sections TEXT, calculation TEXT,
+                decided_by TEXT, decided_at TEXT);
             CREATE TABLE payments(claim_id TEXT PRIMARY KEY, cents INTEGER,
                 handler_id TEXT, paid_at TEXT);
             CREATE TABLE signoffs(claim_id TEXT PRIMARY KEY, handler_id TEXT,
@@ -185,6 +188,9 @@ def test_existing_sqlite_history(tmp_path, monkeypatch):
             INSERT INTO settings VALUES ('limit_cents', '100000');
             INSERT INTO decisions VALUES
                 ('CLM-0001', 'approve', 110000, 'Approved.', '5');
+            INSERT INTO decision_references VALUES
+                ('CLM-0001', '2025.4', '[6]', 'Earlier calculation.',
+                    'UnderCover Agent', '2026-04-01');
             INSERT INTO payments VALUES ('CLM-0001', 110000, 'HND-01', '2026-04-01');
             INSERT INTO activity VALUES (1, 'CLM-0001', 'Paid.', '2026-04-01');
             INSERT INTO claims VALUES ('CLM-0002', '{}', 'in_progress');
@@ -195,6 +201,8 @@ def test_existing_sqlite_history(tmp_path, monkeypatch):
     with TestClient(app) as client:
         claim = client.get("/api/claims/CLM-0001").json()
         assert claim["decision"]["payout"] == 1100
+        assert claim["decision"]["manual_version"] == "2025.4"
+        assert claim["decision"]["calculation"] == "Earlier calculation."
         assert claim["payment"]["handler_id"] == "HND-01"
         assert (
             client.get("/api/claims/CLM-0001/activity").json()[0]["message"] == "Paid."
@@ -223,6 +231,7 @@ def test_model_limit_survives_starting_a_new_runner(client, monkeypatch):
 def test_resume_legacy_approval_never_calls_agent_payment(client, monkeypatch):
     claim_id = "CLM-1001"
     thread_id = client.post(CLAIM + "/run").json()["thread_id"]
+    stage_payout(claim_id, 1100)
     old_record = client.post(
         CLAIM + "/decision",
         json={
@@ -230,6 +239,8 @@ def test_resume_legacy_approval_never_calls_agent_payment(client, monkeypatch):
             "payout": 1100,
             "reason": "Covered.",
             "section": "3",
+            "manual_sections": [6],
+            "decided_by": "UnderCover Agent",
         },
     ).json()
     config = RunnableConfig(configurable={"thread_id": thread_id})

@@ -2,18 +2,18 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
-from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.tracers.context import collect_runs
 
 from agent import main
 from backend import store
 from backend.main import app
+from backend.tests.claim_fixture import CalculatingModel
 from undercover_core.service_auth import agent_headers
 from undercover_core.tool_contracts import APP_TOOLS, CONTEXT_TOOLS
 
 
-class StubModel(GenericFakeChatModel):
+class StubModel(CalculatingModel):
     """Replay scripted tool calls without a provider."""
 
     def bind_tools(self, tools, **kwargs):
@@ -84,6 +84,7 @@ def test_run(tmp_path, monkeypatch, case):
             "INSERT INTO claims VALUES (?, ?, 'in_progress')",
             (claim_id, json.dumps(record)),
         )
+        db.exec_driver_sql("INSERT INTO reviews VALUES (?, 'test-thread')", (claim_id,))
     client = TestClient(app, headers=agent_headers())
     monkeypatch.setattr(main, "backend", lambda: client)
     replies = [
@@ -147,15 +148,19 @@ def test_run(tmp_path, monkeypatch, case):
     assert summary["decision_outcome"] == outcome
     assert summary["payout"] == amount
     assert saved["decision"].pop("decided_at")
+    calculation = saved["decision"].pop("calculation")
+    assert (calculation is not None) == (outcome == "approve")
     assert saved["decision"] == {
         "outcome": outcome,
+        "decision": outcome,
         "payout": amount,
         "reason": reason,
         "section": "Sections 5 and 10",
         "manual_version": "2026.2",
         "manual_sections": [6],
-        "calculation": reason,
-        "decided_by": "UnderCover Agent",
+        "decided_by": "UnderCover Agent v1",
+        "signed_off_by": None,
+        "signed_off_at": None,
     }
     if outcome == "approve" and status == "decided":
         assert saved["payment"]["amount"] == 210

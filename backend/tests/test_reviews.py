@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from agent import main
 from backend import settlement, store
 from backend.main import app
+from backend.tests.claim_fixture import stage_payout
 
 BASE = "/api/claims/CLM-1001"
 
@@ -27,6 +28,8 @@ def test_live_run(tmp_path, monkeypatch, connected_agent):
                 payout=Decimal(0),
                 reason="Evidence missing. Request a receipt.",
                 section="Section 11",
+                manual_sections=[6],
+                decided_by="UnderCover Agent v1",
             ),
         )
 
@@ -57,6 +60,7 @@ def test_failed_run(tmp_path, monkeypatch, connected_agent, payout):
 
     def fail(claim_id, thread_id, on_step, **_):
         if payout:
+            stage_payout(claim_id, payout)
             settlement.record_decision(
                 claim_id,
                 settlement.Decision(
@@ -64,6 +68,8 @@ def test_failed_run(tmp_path, monkeypatch, connected_agent, payout):
                     payout=payout,
                     reason="Loss confirmed. Costs qualify.",
                     section="Section 5",
+                    manual_sections=[6],
+                    decided_by="UnderCover Agent v1",
                 ),
             )
             if payout == 1000:

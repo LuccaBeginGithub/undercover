@@ -68,6 +68,7 @@ def test_referral_uses_the_customer_evidence_and_skips_the_claim_model(
     assert saved["decision"]["payout"] == 0
     assert saved["decision"]["decided_by"] == "Security check"
     assert saved["decision"]["section"] == "Security check"
+    assert saved["decision"]["calculation"] is None
     assert saved["decision"]["manual_sections"] == []
     assert saved["payment"] is None
     steps = [row["message"] for row in client.get(claim_path + "/activity").json()]

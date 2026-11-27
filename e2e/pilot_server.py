@@ -44,14 +44,16 @@ class PilotModel(BaseChatModel):
             for m in messages
         ):
             name, args = "read_sections", {"document": "manual", "numbers": [10]}
-        elif step.name == "read_sections":
-            time.sleep(float(os.getenv("PILOT_TEST_DELAY", "1.5")))
+        elif step.name in ("read_sections", "calculate_payout"):
+            if step.name == "read_sections":
+                time.sleep(float(os.getenv("PILOT_TEST_DELAY", "1.5")))
             record = next(
                 m
                 for m in messages
                 if isinstance(m, ToolMessage) and m.name == "read_claim"
             )
-            claim_id = json.loads(record.content)["claim_id"]
+            claim = json.loads(record.content)
+            claim_id = claim["claim_id"]
             outcome, payout, reason, section = {
                 "CLM-1001": (
                     "approve",
@@ -86,11 +88,21 @@ class PilotModel(BaseChatModel):
                     "Section 11",
                 ),
             )
+            if outcome == "approve" and step.name == "read_sections":
+                return "calculate_payout", {
+                    "benefit": "emergency_medical",
+                    "lines": [{
+                        "description": "Eligible expenses",
+                        "kind": "expense",
+                        "amount": payout + claim["plan"]["deductible"],
+                    }],
+                    "paid_by_others": 0,
+                }
             name, args = (
                 "record_decision",
                 {"decision": {
                     "outcome": outcome, "payout": payout, "reason": reason, "section": section,
-                    "basis": {"manual_sections": [10], "calculation": reason},
+                    "basis": {"manual_sections": [10]},
                 }},
             )
         else:

@@ -37,7 +37,7 @@ class RecordDecision(AssignedClaim):
     reason: str
     section: str
     manual_sections: list[int]
-    calculation: str
+    decided_by: str
 
 
 class Pay(AssignedClaim):

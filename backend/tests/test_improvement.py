@@ -23,6 +23,7 @@ from backend import (
     version_scores,
 )
 from backend.main import app
+from backend.tests.claim_fixture import stage_payout
 from undercover_core import model_choice
 
 LAB = import_module("e2e.auth_server")
@@ -54,6 +55,7 @@ def change():
 
 def test_settings_apply_to_future_decisions_and_audit(client):
     def decision(claim):
+        stage_payout(claim, 800)
         return client.post(
             f"/api/claims/{claim}/decision",
             json={
@@ -61,6 +63,8 @@ def test_settings_apply_to_future_decisions_and_audit(client):
                 "payout": 800,
                 "section": "Section 3",
                 "reason": "Covered.",
+                "manual_sections": [6],
+                "decided_by": "UnderCover Agent v1",
             },
         ).json()
 

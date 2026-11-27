@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import Connection, select
 
-from backend import references, schema, store
+from backend import calculations, references, schema, store
 from backend.auth import Senior
 from undercover_core.service_auth import require_agent
 
@@ -26,23 +26,34 @@ class Decision(BaseModel):
     payout: Money
     reason: Text
     section: Text
+    manual_sections: list[int]
+    decided_by: Text
+
+    @model_validator(mode="before")
+    @classmethod
+    def require_record_fields(cls, data):
+        if isinstance(data, dict):
+            for field in ("reason", "section", "decided_by"):
+                value = data.get(field)
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(f"Claims manual section 14 requires {field}.")
+        return data
 
     @model_validator(mode="after")
     def check_payout(self) -> Self:
         if self.outcome == "approve" and not self.payout:
-            raise ValueError("An approval must have a positive payout.")
+            raise ValueError(
+                "Claims manual section 14 requires a positive approval payout."
+            )
         if self.outcome != "approve" and self.payout:
-            raise ValueError("Only an approval can have a payout.")
+            raise ValueError(
+                "Claims manual section 14 requires zero payout on decline or referral."
+            )
         return self
 
 
 class Payment(BaseModel):
     amount: Money
-
-
-class AgentDecision(Decision):
-    manual_sections: list[int]
-    calculation: Text
 
 
 class ScreeningReferral(BaseModel):
@@ -59,22 +70,17 @@ def set_status(db: Connection, claim_id: str, status: str):
     operation_id="record_legacy_decision",
     dependencies=[Depends(require_agent)],
 )
-def record_decision(claim_id: str, decision: Decision) -> dict:
-    """Record the outcome, payout and cited policy reason."""
-    return save_decision(claim_id, decision)
-
-
 @router.post(
     "/decision/with-references",
     operation_id="record_decision",
     dependencies=[Depends(require_agent)],
 )
-def record_agent_decision(claim_id: str, decision: AgentDecision) -> dict:
-    """Record the claim agent's decision, calculation and references."""
-    with store.database() as db:
-        valid = {s["number"] for s in references.sections(db, "manual")}
-    if not set(decision.manual_sections) <= valid:
-        raise HTTPException(422, "The cited manual section does not exist.")
+def record_decision(claim_id: str, decision: Decision) -> dict:
+    """Record the claim agent's decision and attach its saved calculation."""
+    if decision.decided_by == "Security check":
+        raise HTTPException(
+            422, "Claims manual section 14 requires the actual decision maker."
+        )
     return save_decision(claim_id, decision)
 
 
@@ -88,44 +94,41 @@ def screening_referral(claim_id: str, referral: ScreeningReferral) -> dict:
             payout=Decimal(0),
             reason=referral.reason,
             section="Security check",
+            manual_sections=[],
+            decided_by="Security check",
         ),
-        maker="Security check",
     )
 
 
-def same_decision(saved: dict, incoming: Decision, maker: str) -> bool:
-    if not (
+def same_decision(saved: dict, incoming: Decision) -> bool:
+    return (
         saved["outcome"] == incoming.outcome
         and Decimal(str(saved["payout"])) == incoming.payout
         and saved["reason"] == incoming.reason
         and saved["section"] == incoming.section
-    ):
-        return False
-    if maker != AGENT_MAKER:
-        return saved.get("decided_by") == maker
-    if isinstance(incoming, AgentDecision):
-        return saved.get("calculation") == incoming.calculation and saved.get(
-            "manual_sections"
-        ) == list(dict.fromkeys(incoming.manual_sections))
-    return "calculation" not in saved
+        and saved.get("decided_by") in (None, AGENT_MAKER, incoming.decided_by)
+        and (
+            "manual_sections" not in saved
+            or saved["manual_sections"] == list(dict.fromkeys(incoming.manual_sections))
+        )
+    )
 
 
 def save_references(
     db: Connection,
     claim_id: str,
     decision: Decision,
-    maker: str,
+    lines: str | None,
 ) -> None:
-    cited = decision.manual_sections if isinstance(decision, AgentDecision) else []
     db.execute(
         schema.decision_references.insert().values(
             claim_id=claim_id,
             manual_version=references.get(db, "manual")["version"],
-            manual_sections=json.dumps(list(dict.fromkeys(cited))),
-            calculation=decision.calculation
-            if isinstance(decision, AgentDecision)
-            else "",
-            decided_by=maker,
+            manual_sections=json.dumps(list(dict.fromkeys(decision.manual_sections))),
+            calculation="",
+            calculation_json=lines,
+            decided_by=decision.decided_by,
+            decided_at=store.utc_now(),
         )
     )
 
@@ -136,18 +139,42 @@ def decision_status(cents: int, limit: int | None) -> str:
     return "waiting_for_sign_off" if cents > limit else "in_progress"
 
 
-def save_decision(
-    claim_id: str, decision: Decision, *, maker: str = AGENT_MAKER
-) -> dict:
+def verified_calculation(db: Connection, claim_id: str, cents: int) -> str:
+    saved = calculations.latest(db, claim_id)
+    if saved is None:
+        raise HTTPException(
+            422, "Claims manual section 14 requires a calculation for this attempt."
+        )
+    if saved[0] != cents:
+        raise HTTPException(
+            422,
+            "Claims manual section 14 requires the payout to match the calculation.",
+        )
+    return saved[1]
+
+
+def save_decision(claim_id: str, decision: Decision) -> dict:
     with store.database(write=True, claim_id=claim_id) as db:
         current = store.detail(db, claim_id)
         if saved := current["decision"]:
-            if same_decision(saved, decision, maker):
+            if same_decision(saved, decision):
                 return current
             raise HTTPException(409, "The saved decision is final.")
         if current["status"] != "in_progress":
             raise HTTPException(409, "A decision requires an active, undecided claim.")
         cents = int(decision.payout * 100)
+        if decision.manual_sections:
+            valid = {s["number"] for s in references.sections(db, "manual")}
+            if not set(decision.manual_sections) <= valid:
+                raise HTTPException(
+                    422,
+                    "Claims manual section 14: the cited manual section is missing.",
+                )
+        lines = (
+            verified_calculation(db, claim_id, cents)
+            if decision.outcome == "approve"
+            else None
+        )
         limit = (
             store.setting(db, "limit_cents") if decision.outcome == "approve" else None
         )
@@ -161,8 +188,7 @@ def save_decision(
                 approval_limit_cents=limit,
             )
         )
-        if isinstance(decision, AgentDecision) or maker != AGENT_MAKER:
-            save_references(db, claim_id, decision, maker)
+        save_references(db, claim_id, decision, lines)
         status = decision_status(cents, limit)
         store.event(db, claim_id, f"Decision recorded: {decision.outcome}.")
         if status == "waiting_for_sign_off":
