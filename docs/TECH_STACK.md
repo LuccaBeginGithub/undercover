@@ -15,7 +15,7 @@ Python 3.12 with uv, all in the root `pyproject.toml`. Node 26. The OpenRouter k
 
 ## Deployment
 
-`npm run build` produces `dashboard/dist` and embeds the public `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`. Uvicorn serves the SPA and API through `backend.main:app`. The worker runs `agent.service:app` on its private address. The backend needs the `server` dependency group and the worker needs `agent-service`. Both images use locked dependencies and contain `undercover_core/`. The backend also contains the seed data and built dashboard.
+`npm run build` produces `dashboard/dist` and embeds the public `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`. Uvicorn serves the SPA and API through `backend.main:app`. The worker runs `agent.service:app` on its private address. The backend needs the `server` dependency group and the worker needs `runtime`. Both images use locked dependencies and contain `undercover_core/`. The backend also contains the seed data and built dashboard.
 
 Docker Compose runs `backend.setup_db` once before the backend starts. It initializes a fresh PostgreSQL database or upgrades existing records in place. The backend and worker use `DATABASE_URL`, share `UNDERCOVER_API_KEY` and connect over the private Compose network. Supply `OPENROUTER_API_KEY` to the agent and to the backend for the explanation judge. `MODEL_NAME`, `UNDERCOVER_JUDGE_MODEL` and Langfuse settings are optional. The local PostgreSQL overlay uses a named volume. [Deployment commands](STATUS.md#run-with-docker-compose)
 

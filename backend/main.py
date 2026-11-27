@@ -21,6 +21,7 @@ from backend import (
     runs,
     settlement,
     store,
+    worker_client,
 )
 from backend.setup_db import prepare_database
 
@@ -29,10 +30,11 @@ from backend.setup_db import prepare_database
 async def lifespan(_app: FastAPI):
     if os.getenv("UNDERCOVER_SKIP_STARTUP_SETUP") != "1":
         await run_in_threadpool(prepare_database)
-    try:
-        yield
-    finally:
-        await run_in_threadpool(store.close)
+    with worker_client.connections():
+        try:
+            yield
+        finally:
+            await run_in_threadpool(store.close)
 
 
 app = FastAPI(title="UnderCover", lifespan=lifespan)

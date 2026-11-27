@@ -2,7 +2,7 @@
 
 import logging
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from threading import Event, Lock
 from uuid import uuid4
 
@@ -35,6 +35,78 @@ class Worker:
         self.ready = Event()
         self.running: str | None = None
         self.heartbeats = Heartbeats()
+        self.claim_jobs: set[Future[None]] = set()
+
+    def busy(self) -> bool:
+        with self.lock:
+            return bool(self.running or any(not job.done() for job in self.claim_jobs))
+
+    def submit_registered(self, run_id: str) -> None:
+        with self.lock:
+            if self.running:
+                raise HTTPException(409, f"{self.running} is already running.")
+            with main.backend() as client:
+                response = client.get(f"/api/agent/runs/{run_id}/assignment")
+                if response.is_error:
+                    raise HTTPException(response.status_code, response.json()["detail"])
+                assignment = response.json()
+            self.running = (
+                "A dispatch" if assignment["dataset"] == "queue" else "An evaluation"
+            )
+            self.run_worker.submit(self.run_registered, run_id, assignment)
+
+    def run_registered(self, run_id: str, assignment: dict) -> None:
+        stopped = True
+        try:
+            dispatcher.dispatch(
+                lambda: assignment["claims"],
+                self.work_claim,
+                run_id,
+                assignment["concurrency"],
+            )
+            stopped = self.stop.is_set()
+        except Exception:
+            logger.exception("Run %s stopped.", run_id)
+        finally:
+            try:
+                self.finish_run(
+                    run_id, stopped, evaluation=assignment["dataset"] != "queue"
+                )
+            finally:
+                with self.lock:
+                    self.running = None
+
+    def submit_round(
+        self, round_id: str, proposal_id: str | None = None, *, recover: bool = False
+    ) -> None:
+        with self.lock:
+            if self.running:
+                raise HTTPException(409, f"{self.running} is already running.")
+            with main.backend() as client:
+                state = ImproverClient(client, round_id).status()
+            if state["status"] in {
+                "stopped",
+                "finished",
+                "waiting_change",
+                "waiting_recipe",
+            }:
+                raise HTTPException(409, "This round cannot run in its current state.")
+            review = None
+            if proposal_id is not None:
+                if (
+                    not state.get("reviews")
+                    or state["reviews"][-1].get("id") != proposal_id
+                ):
+                    raise HTTPException(409, "This proposal has no saved review.")
+                entry = state["reviews"][-1]
+                review = {
+                    "approved": entry["approved"],
+                    "reason": entry["review_reason"],
+                }
+            self.running = "An improvement round"
+            self.run_worker.submit(
+                self.run_improvement, round_id, review, resume_evaluation=recover
+            )
 
     def close(self) -> None:
         self.stop.set()
@@ -208,7 +280,11 @@ class Worker:
         client.post(f"{path}/clear-reviews").raise_for_status()
 
     def wake_claim(self, claim_id: str) -> None:
-        self.claim_workers.submit(self.run_standalone, claim_id)
+        with self.lock:
+            self.claim_jobs = {job for job in self.claim_jobs if not job.done()}
+            self.claim_jobs.add(
+                self.claim_workers.submit(self.run_standalone, claim_id)
+            )
 
     def resume_claim(self, claim_id: str) -> None:
         with main.backend() as client:

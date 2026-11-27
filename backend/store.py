@@ -17,7 +17,7 @@ from sqlalchemy.pool import NullPool
 
 from backend import configuration, evaluations, schema
 from undercover_core.activity import ToolEvent
-from undercover_core.database import POSTGRES_CONNECT_ARGS, sqlite_path
+from undercover_core.database import POSTGRES_CONNECT_ARGS, POSTGRES_SCOPE, sqlite_path
 from undercover_core.governance import DOCUMENT_FILES, GOVERNANCE, document, read_yaml
 from undercover_core.memory import CUSTOMER_NAMESPACE, MEMORY_LOCK, PENDING_NAMESPACE
 
@@ -33,12 +33,11 @@ class ResetBlocked(RuntimeError):
 def postgres_engine(url: str):
     return create_engine(
         make_url(url).set(drivername="postgresql+psycopg"),
-        connect_args=POSTGRES_CONNECT_ARGS,
+        connect_args=POSTGRES_CONNECT_ARGS | {"prepare_threshold": None},
         pool_size=4,
         max_overflow=0,
         pool_recycle=600,
         pool_timeout=120,
-        skip_autocommit_rollback=True,
     )
 
 
@@ -58,15 +57,11 @@ def database(
     url = os.getenv("DATABASE_URL")
     if url:
         engine = postgres_engine(url)
-        if not write:
-            # Reads can return as soon as the pooler sends the query result.
-            with engine.connect() as db:
-                yield db.execution_options(isolation_level="AUTOCOMMIT")
-            return
         with engine.begin() as db:
-            if claim_id is not None:
+            db.exec_driver_sql(POSTGRES_SCOPE)
+            if write and claim_id is not None:
                 lock_claim(db, claim_id)
-            elif serialized:
+            elif write and serialized:
                 db.execute(text("SELECT pg_advisory_xact_lock(751003)"))
             yield db
         return

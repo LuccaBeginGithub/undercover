@@ -25,7 +25,7 @@ USER 65532:65532
 CMD ["uv", "run", "--no-sync", "-m", "uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]
 
 FROM python-base AS agent
-RUN uv sync --locked --only-group agent-service --no-install-project
+RUN uv sync --locked --only-group runtime --no-install-project
 COPY agent ./agent
 COPY undercover_core ./undercover_core
 USER 65532:65532

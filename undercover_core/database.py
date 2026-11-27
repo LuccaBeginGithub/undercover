@@ -4,13 +4,17 @@ import os
 from pathlib import Path
 
 POSTGRES_CONNECT_ARGS = {
-    "options": "-c search_path=undercover -c timezone=UTC -c statement_timeout=90000",
     "connect_timeout": 10,
     "keepalives": 1,
     "keepalives_idle": 30,
     "keepalives_interval": 10,
     "keepalives_count": 3,
 }
+POSTGRES_SCOPE = """
+SELECT set_config('search_path', 'undercover', true),
+       set_config('TimeZone', 'UTC', true),
+       set_config('statement_timeout', '90000', true)
+"""
 
 
 def sqlite_path() -> str:

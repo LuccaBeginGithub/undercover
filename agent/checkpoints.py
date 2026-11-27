@@ -2,7 +2,7 @@
 
 import os
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -10,11 +10,11 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.store.base import BaseStore
 from langgraph.store.postgres import PostgresStore
-from psycopg import Connection
+from psycopg import Connection, Cursor
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import ConnectionPool
 
-from undercover_core.database import POSTGRES_CONNECT_ARGS, sqlite_path
+from undercover_core.database import POSTGRES_CONNECT_ARGS, POSTGRES_SCOPE, sqlite_path
 from undercover_core.memory import MEMORY_LOCK
 
 
@@ -23,6 +23,40 @@ class Resources:
     saver: Callable[[], BaseCheckpointSaver]
     memory: BaseStore | None = None
     memory_transaction: Callable[[], AbstractContextManager[BaseStore]] | None = None
+
+
+def transaction_migrations(migrations: list[str]) -> list[str]:
+    return [sql.replace("INDEX CONCURRENTLY", "INDEX") for sql in migrations]
+
+
+@contextmanager
+def scoped_cursor(source: Connection[DictRow] | ConnectionPool[Connection[DictRow]]):
+    context = (
+        source.connection()
+        if isinstance(source, ConnectionPool)
+        else nullcontext(source)
+    )
+    with context as conn, conn.transaction(), conn.cursor(binary=True) as cursor:
+        conn.execute(POSTGRES_SCOPE)
+        yield cursor
+
+
+class ScopedPostgresSaver(PostgresSaver):
+    MIGRATIONS = transaction_migrations(PostgresSaver.MIGRATIONS)
+
+    @contextmanager
+    def _cursor(self, *, pipeline: bool = False) -> Iterator[Cursor[DictRow]]:
+        with self.lock, scoped_cursor(self.conn) as cursor:
+            yield cursor
+
+
+class ScopedPostgresStore(PostgresStore):
+    MIGRATIONS = transaction_migrations(PostgresStore.MIGRATIONS)
+
+    @contextmanager
+    def _cursor(self, *, pipeline: bool = False) -> Iterator[Cursor[DictRow]]:
+        with scoped_cursor(self.conn) as cursor:
+            yield cursor
 
 
 @contextmanager
@@ -48,7 +82,7 @@ def resources() -> Iterator[Resources]:
         timeout=120,
         kwargs={
             "autocommit": True,
-            "prepare_threshold": 0,
+            "prepare_threshold": None,
             "row_factory": dict_row,
             **POSTGRES_CONNECT_ARGS,
         },
@@ -56,26 +90,26 @@ def resources() -> Iterator[Resources]:
         with pool.connection() as connection, connection.transaction():
             connection.execute("SELECT pg_advisory_xact_lock(751003)")
             connection.execute("CREATE SCHEMA IF NOT EXISTS undercover")
-        saver = PostgresSaver(pool)
-        saver.setup()
+            ScopedPostgresSaver(connection).setup()
+
+        def create() -> BaseCheckpointSaver:
+            return ScopedPostgresSaver(pool)
+
         if not memory_enabled:
-            yield Resources(lambda: PostgresSaver(pool))
+            yield Resources(create)
             return
-        memory = PostgresStore(pool)
-        with pool.connection() as connection:
-            connection.execute("SELECT pg_advisory_lock(%s)", (MEMORY_LOCK,))
-            try:
-                PostgresStore(connection).setup()
-            finally:
-                connection.execute("SELECT pg_advisory_unlock(%s)", (MEMORY_LOCK,))
+        memory = ScopedPostgresStore(pool)
+        with pool.connection() as connection, connection.transaction():
+            connection.execute("SELECT pg_advisory_xact_lock(%s)", (MEMORY_LOCK,))
+            ScopedPostgresStore(connection).setup()
 
         @contextmanager
         def memory_transaction():
             with pool.connection() as connection, connection.transaction():
                 connection.execute("SELECT pg_advisory_xact_lock(%s)", (MEMORY_LOCK,))
-                yield PostgresStore(connection)
+                yield ScopedPostgresStore(connection)
 
-        yield Resources(lambda: PostgresSaver(pool), memory, memory_transaction)
+        yield Resources(create, memory, memory_transaction)
 
 
 @contextmanager

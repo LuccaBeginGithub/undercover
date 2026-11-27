@@ -298,6 +298,30 @@ def register_run(spec: RegisterRun) -> dict:
     return {"id": spec.run_id, "claims": ids}
 
 
+@agent_router.get("/{run_id}/assignment", operation_id="read_run_assignment")
+def assignment(run_id: str) -> dict:
+    """Read the saved configuration and claims assigned to a running task."""
+    with store.database() as db:
+        table = schema.runs
+        row = db.execute(select(table).where(table.c.id == run_id)).mappings().first()
+        if not row or row["status"] != "running":
+            raise HTTPException(409, "This run is no longer running.")
+        members = schema.run_claims
+        claims = list(
+            db.scalars(
+                select(members.c.claim_id)
+                .where(members.c.run_id == run_id)
+                .order_by(members.c.position)
+            )
+        )
+    return {
+        "claims": claims,
+        "dataset": row["dataset"],
+        "tiny": bool(row["tiny"]),
+        "concurrency": row["concurrency"],
+    }
+
+
 def grade_run(run_id: str) -> list[dict]:
     table = schema.runs
     with store.database() as db:

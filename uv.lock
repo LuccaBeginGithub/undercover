@@ -3504,7 +3504,7 @@ dependencies = [
 ]
 
 [package.dev-dependencies]
-agent-service = [
+runtime = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "langchain" },
@@ -3580,7 +3580,7 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-agent-service = [
+runtime = [
     { name = "fastapi", specifier = ">=0.141.1" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "langchain", specifier = ">=1.4.2" },

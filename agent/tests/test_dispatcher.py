@@ -35,6 +35,7 @@ def test_postgres_savers_share_one_bounded_pool(monkeypatch):
         def __init__(self, **options):
             assert options["max_size"] == 4
             assert options["timeout"] > 0
+            assert options["kwargs"]["prepare_threshold"] is None
 
         def __enter__(self):
             return self
@@ -60,7 +61,7 @@ def test_postgres_savers_share_one_bounded_pool(monkeypatch):
 
     monkeypatch.setenv("DATABASE_URL", "postgresql://test")
     monkeypatch.setattr(checkpoints, "ConnectionPool", Pool)
-    monkeypatch.setattr(checkpoints, "PostgresSaver", Saver)
+    monkeypatch.setattr(checkpoints, "ScopedPostgresSaver", Saver)
     with checkpoints.saver_factory() as create:
         first, second = create(), create()
         assert first is not second

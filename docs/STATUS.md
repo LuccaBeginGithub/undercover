@@ -58,6 +58,8 @@ Queue approvals waiting for sign-off pause their claim checkpoint. Sign-off wake
 
 Dana can also send a held decision back with a note. The claim keeps the earlier decision, note, author and time. The worker uses the saved thread for a new review with a fresh model-call allowance. If the notification fails, a dispatch can take the claim in submission order. A live review reservation prevents a second worker from taking the same claim.
 
+The worker exposes its readiness through `GET /ping` and `POST /invocations` with `{"operation":"health"}`. Work requests on the private invocation endpoint use the service key as a Bearer credential. The PostgreSQL connections disable automatically prepared statements and select the application schema inside each transaction.
+
 Use `uv run -m agent CLM-1001` to start or resume one named claim with the services running.
 
 ## Scoreboard
