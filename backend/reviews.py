@@ -3,7 +3,7 @@
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, select, text
 
@@ -12,9 +12,10 @@ from backend.auth import SignedIn
 from backend.configuration import current, for_run
 from backend.round_store import TERMINAL, can_start_claim
 from backend.round_store import read as read_round
+from undercover_core.service_auth import require_agent
 
 router = APIRouter(prefix="/api/claims/{claim_id}")
-agent_router = APIRouter(prefix="/api/agent")
+agent_router = APIRouter(prefix="/api/agent", dependencies=[Depends(require_agent)])
 FAILURE_LIMIT = 2
 MODEL_CALL_LIMIT = 30
 
@@ -245,20 +246,47 @@ def reserve_model_call(thread_id: str) -> dict:
 @router.post("/run", operation_id="start_review", status_code=202)
 def start_review(claim_id: str, tasks: BackgroundTasks, _handler: SignedIn) -> dict:
     """Start a background review of one waiting claim."""
+    return schedule_review(claim_id, tasks, resume=False)
+
+
+@agent_router.post(
+    "/claims/{claim_id}/review", operation_id="start_agent_review", status_code=202
+)
+def start_agent_review(claim_id: str, tasks: BackgroundTasks) -> dict:
+    """Start or resume one queue claim for the authenticated agent CLI."""
+    return schedule_review(claim_id, tasks, resume=True)
+
+
+def schedule_review(claim_id: str, tasks: BackgroundTasks, *, resume: bool) -> dict:
     with store.database(write=True) as db:
         store.lock_claim(db, claim_id)
         status = store.claim_row(db, claim_id)["status"]
-        if status != "waiting" or evaluations.is_copy(db, claim_id):
-            raise HTTPException(409, "Only waiting queue claims can start a review.")
-        if runs.active(db):
-            raise HTTPException(409, "A dispatch or evaluation is already running.")
-        thread_id = begin(db, claim_id)
+        if evaluations.is_copy(db, claim_id):
+            raise HTTPException(
+                409, "Evaluation claims are worked by their evaluation."
+            )
+        if resume and status == "in_progress":
+            thread_id = db.scalar(
+                select(schema.reviews.c.thread_id).where(
+                    schema.reviews.c.claim_id == claim_id
+                )
+            ) or begin(db, claim_id)
+        else:
+            thread_id = schedule_waiting(db, claim_id, status)
     tasks.add_task(agent_client.notify, f"/claims/{claim_id}/resume")
     return {"thread_id": thread_id}
 
 
+def schedule_waiting(db: Connection, claim_id: str, status: str) -> str:
+    if status != "waiting":
+        raise HTTPException(409, "Only waiting queue claims can start a review.")
+    if runs.active(db):
+        raise HTTPException(409, "A dispatch or evaluation is already running.")
+    return begin(db, claim_id)
+
+
 @router.get("/activity", operation_id="read_activity")
-def read_activity(claim_id: str) -> list[dict]:
+def read_activity(claim_id: str, _handler: SignedIn) -> list[dict]:
     """Read the claim's activity in execution order."""
     with store.database() as db:
         store.claim_row(db, claim_id)

@@ -136,6 +136,7 @@ if __name__ == "__main__":
     options = parser.parse_args()
     with TemporaryDirectory() as directory:
         os.environ["PYTHON_DOTENV_DISABLED"] = "1"
+        os.environ["UNDERCOVER_API_KEY"] = "offline-undercover-agent-fixture-key"
         os.environ.pop("DATABASE_URL", None)
         os.environ.pop("LANGFUSE_PUBLIC_KEY", None)
         os.environ.pop("LANGFUSE_SECRET_KEY", None)

@@ -3,7 +3,7 @@
 import json
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, case, func, select, text
 
@@ -18,9 +18,12 @@ from backend import (
     store,
 )
 from backend.auth import SignedIn
+from undercover_core.service_auth import require_agent
 
 router = APIRouter(prefix="/api")
-agent_router = APIRouter(prefix="/api/agent/runs")
+agent_router = APIRouter(
+    prefix="/api/agent/runs", dependencies=[Depends(require_agent)]
+)
 Concurrency = Annotated[int, Field(strict=True, ge=1, le=25)]
 
 
@@ -227,7 +230,7 @@ def start_dispatch(spec: DispatchStart, _handler: SignedIn) -> dict:
 
 
 @router.get("/dispatches/latest", operation_id="read_latest_dispatch")
-def latest_dispatch() -> dict | None:
+def latest_dispatch(_handler: SignedIn) -> dict | None:
     """Read the latest dispatch and its claim statuses."""
     table = schema.runs
     with store.database() as db:

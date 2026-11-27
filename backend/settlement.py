@@ -5,12 +5,13 @@ from decimal import Decimal
 from typing import Annotated, Literal, Self
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import Connection, text
 
 from backend import agent_client, references, schema, store
 from backend.auth import Senior
+from undercover_core.service_auth import require_agent
 
 router = APIRouter(prefix="/api/claims/{claim_id}")
 Money = Annotated[Decimal, Field(ge=0, decimal_places=2, max_digits=14)]
@@ -44,13 +45,19 @@ def set_status(db: Connection, claim_id: str, status: str):
     db.execute(table.update().where(table.c.id == claim_id).values(status=status))
 
 
-@router.post("/decision", operation_id="record_decision")
+@router.post(
+    "/decision", operation_id="record_decision", dependencies=[Depends(require_agent)]
+)
 def record_decision(claim_id: str, decision: Decision) -> dict:
     """Record the outcome, payout and cited policy reason."""
     return save_decision(claim_id, decision)
 
 
-@router.post("/decision/with-references", operation_id="record_agent_decision")
+@router.post(
+    "/decision/with-references",
+    operation_id="record_agent_decision",
+    dependencies=[Depends(require_agent)],
+)
 def record_agent_decision(claim_id: str, decision: AgentDecision) -> dict:
     """Record the claim agent's decision, calculation and references."""
     valid = {s["number"] for s in references.sections("manual")}
@@ -165,7 +172,9 @@ def pay(db: Connection, claim_id: str, cents: int) -> dict:
     return record
 
 
-@router.post("/payment", operation_id="pay_claim")
+@router.post(
+    "/payment", operation_id="pay_claim", dependencies=[Depends(require_agent)]
+)
 def pay_claim(claim_id: str, payment: Payment) -> dict:
     """Record a simulated payment for the exact approved amount."""
     with store.database(write=True, claim_id=claim_id) as db:

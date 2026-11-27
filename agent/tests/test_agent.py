@@ -9,6 +9,7 @@ from langchain_core.tracers.context import collect_runs
 from agent import main
 from backend import store
 from backend.main import app
+from undercover_core.service_auth import agent_headers
 
 
 class StubModel(GenericFakeChatModel):
@@ -86,7 +87,7 @@ def test_run(tmp_path, monkeypatch, case):
             "INSERT INTO claims VALUES (?, ?, 'in_progress')",
             (claim_id, json.dumps(record)),
         )
-    client = TestClient(app)
+    client = TestClient(app, headers=agent_headers())
     monkeypatch.setattr(main, "backend", lambda: client)
     replies = [
         call("read_claim", {}),
@@ -216,7 +217,7 @@ def test_model_name(monkeypatch, tmp_path):
 def test_use_manual(tmp_path, monkeypatch, case):
     manual, wording, outcome, payout, story, reason = case
     monkeypatch.setenv("UNDERCOVER_DB", str(tmp_path / "manual.db"))
-    with TestClient(app) as client:
+    with TestClient(app, headers=agent_headers()) as client:
         monkeypatch.setattr(main, "backend", lambda: client)
         claim_id = "CLM-1001"
         with store.database(write=True) as db:
@@ -251,7 +252,14 @@ def test_use_manual(tmp_path, monkeypatch, case):
         decision = client.get(f"/api/claims/{claim_id}").json()["decision"]
         assert (decision["outcome"], decision["payout"]) == (outcome, payout)
         assert decision["manual_sections"] == [manual]
-        activity = client.get(f"/api/claims/{claim_id}/activity").json()
+        with store.database() as db:
+            activity = (
+                db.exec_driver_sql(
+                    "SELECT message FROM activity WHERE claim_id=?", (claim_id,)
+                )
+                .mappings()
+                .all()
+            )
         assert any(
             f"Read claims manual 2026.2, section {manual}:" in s["message"]
             for s in activity

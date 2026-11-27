@@ -9,6 +9,22 @@ from jwt import PyJWKClient
 
 from agent import main, service
 from backend import agent_client, agent_service, auth
+from undercover_core.service_auth import agent_headers, attach_agent_key
+
+
+class FixtureAuth:
+    def __init__(self, token):
+        self.token = token
+
+    def __call__(self, request):
+        path = request.url.path
+        if path.startswith(("/api/agent/", "/api/improver/")) or path.endswith(
+            ("/decision", "/decision/with-references", "/payment", "/calculate-payout")
+        ):
+            attach_agent_key(request)
+        else:
+            request.headers.setdefault("Authorization", "Bearer " + self.token)
+        return request
 
 
 @pytest.fixture
@@ -28,10 +44,15 @@ def connected_agent(monkeypatch):
             main,
             "backend",
             lambda: httpx.Client(
-                base_url="http://testserver", transport=httpx.MockTransport(proxy)
+                base_url="http://testserver",
+                transport=httpx.MockTransport(proxy),
+                event_hooks={"request": [attach_agent_key]},
             ),
         )
-        with TestClient(service.app) as agent, monkeypatch.context() as patch:
+        with (
+            TestClient(service.app, headers=agent_headers()) as agent,
+            monkeypatch.context() as patch,
+        ):
             patch.setattr(agent_client, "notify", agent.post)
 
             def start(payload):
@@ -67,13 +88,8 @@ def local_auth(monkeypatch):
     initialize = TestClient.__init__
 
     def signed_client(self, *args, **kwargs):
-        kwargs.setdefault(
-            "headers",
-            {
-                "Authorization": "Bearer "
-                + fixture.token("dana.whitfield@undercover.example")
-            },
-        )
         initialize(self, *args, **kwargs)
+        if "headers" not in kwargs:
+            self.auth = FixtureAuth(fixture.token("dana.whitfield@undercover.example"))
 
     monkeypatch.setattr(TestClient, "__init__", signed_client)

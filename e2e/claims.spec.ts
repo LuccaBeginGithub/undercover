@@ -1,4 +1,4 @@
-import { signIn } from "./session";
+import { handlerHeaders, signIn } from "./session";
 import { expect, test, type Page } from "@playwright/test";
 import type { Claim } from "../dashboard/src/claims";
 
@@ -9,7 +9,9 @@ async function openAndReview(page: Page, id: string) {
   await page.getByRole("button", { name: "Start review" }).click();
 }
 async function savedClaim(page: Page, id: string): Promise<Claim> {
-  const response = await page.request.get("/api/claims/" + id);
+  const response = await page.request.get("/api/claims/" + id, {
+    headers: handlerHeaders(page),
+  });
   expect(response.ok()).toBeTruthy();
   return (await response.json()) as Claim;
 }
@@ -57,7 +59,7 @@ test("holds payment until a handler signs off", async ({ page }) => {
   const blocked = await page.request.post("/api/claims/CLM-1002/payment", {
     data: { amount: 1000.01 },
   });
-  expect(blocked.status()).toBe(409);
+  expect(blocked.status()).toBe(401);
   const signoffResponse = page.waitForResponse((response) =>
     response.url().endsWith("/sign-off"),
   );

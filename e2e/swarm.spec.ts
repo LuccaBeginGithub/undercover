@@ -1,4 +1,4 @@
-import { signIn } from "./session";
+import { handlerHeaders, signIn } from "./session";
 import { expect, test } from "@playwright/test";
 import type { Run } from "../dashboard/src/runs";
 
@@ -21,7 +21,9 @@ test("shows the saved dispatch with the requested concurrency and claim outcomes
   await expect(
     panel.getByRole("link", { name: "CLM-1025", exact: true }),
   ).toBeVisible();
-  const response = await page.request.get("/api/dispatches/latest");
+  const response = await page.request.get("/api/dispatches/latest", {
+    headers: handlerHeaders(page),
+  });
   const run = (await response.json()) as Run;
   expect(run.concurrency).toBe(3);
   expect(run.items.find((item) => item.claim_id === "CLM-1025")?.status).toBe(
@@ -32,11 +34,12 @@ test("shows the saved dispatch with the requested concurrency and claim outcomes
 test("starts a held-out evaluation and opens its claim comparisons", async ({
   page,
 }) => {
-  const before = (await (
-    await page.request.get("/api/claims")
-  ).json()) as unknown;
   await page.goto("/#scoreboard");
   await signIn(page);
+  const headers = handlerHeaders(page);
+  const before = (await (
+    await page.request.get("/api/claims", { headers })
+  ).json()) as unknown;
   await page.getByLabel("Dataset").selectOption("held_out");
   await page.getByLabel("Five tiny claims").check();
   await page.getByLabel("Claim agents").fill("5");
@@ -66,7 +69,7 @@ test("starts a held-out evaluation and opens its claim comparisons", async ({
     page.getByRole("button", { name: "Sign off payment" }),
   ).toHaveCount(0);
   const after = (await (
-    await page.request.get("/api/claims")
+    await page.request.get("/api/claims", { headers })
   ).json()) as unknown;
   expect(after).toEqual(before);
 });

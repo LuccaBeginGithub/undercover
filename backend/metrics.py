@@ -5,13 +5,16 @@ from decimal import Decimal
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, select, text
 
 from backend import schema, store
+from undercover_core.service_auth import require_agent
 
-router = APIRouter(prefix="/api/agent/work-slices")
+router = APIRouter(
+    prefix="/api/agent/work-slices", dependencies=[Depends(require_agent)]
+)
 TokenCount = Annotated[int, Field(ge=0)]
 
 

@@ -4,11 +4,12 @@ from decimal import Decimal
 from typing import Literal
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from agent.model_choice import free_model, select_model
 from backend import (
+    agent_client,
     configuration,
     round_changes,
     round_results,
@@ -17,11 +18,11 @@ from backend import (
     store,
     version_scores,
 )
-from backend.agent_client import agent_url
 from backend.auth import Senior, SignedIn
+from undercover_core.service_auth import require_agent
 
 router = APIRouter(prefix="/api")
-internal = APIRouter(prefix="/api/improver")
+internal = APIRouter(prefix="/api/improver", dependencies=[Depends(require_agent)])
 MODEL_CALL_LIMIT = 30
 
 
@@ -65,9 +66,7 @@ class Cost(BaseModel):
 
 def forward(path: str, payload: dict) -> dict:
     try:
-        response = httpx.post(
-            f"{agent_url()}/improvement{path}", json=payload, timeout=20
-        )
+        response = agent_client.post(f"/improvement{path}", payload, timeout=20)
     except httpx.TimeoutException as exc:
         raise HTTPException(
             504,

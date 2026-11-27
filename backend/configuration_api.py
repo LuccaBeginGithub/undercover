@@ -2,11 +2,12 @@
 
 import json
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from sqlalchemy import select
 
 from backend import configuration, schema, store, version_scores
 from backend.auth import Senior, SignedIn
+from undercover_core.service_auth import require_agent
 
 router = APIRouter(prefix="/api")
 
@@ -22,7 +23,11 @@ def read_configuration(_handler: SignedIn) -> dict:
         return {"current": configuration.current(db)["id"], "versions": versions}
 
 
-@router.get("/agent/configuration", operation_id="read_current_agent_configuration")
+@router.get(
+    "/agent/configuration",
+    operation_id="read_current_agent_configuration",
+    dependencies=[Depends(require_agent)],
+)
 def agent_configuration() -> dict:
     """Read the claim agent's current runtime configuration."""
     with store.database() as db:

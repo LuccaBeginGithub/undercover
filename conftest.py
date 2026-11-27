@@ -10,3 +10,4 @@ def offline_environment(monkeypatch):
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
+    monkeypatch.setenv("UNDERCOVER_API_KEY", "offline-undercover-agent-fixture-key")

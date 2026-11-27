@@ -5,12 +5,12 @@ from http import HTTPStatus
 import httpx
 from fastapi import HTTPException
 
-from backend.agent_client import agent_url
+from backend import agent_client
 
 
 def start(payload: dict) -> dict:
     try:
-        response = httpx.post(f"{agent_url()}/runs", json=payload, timeout=3)
+        response = agent_client.post("/runs", payload, timeout=3)
     except httpx.RequestError as exc:
         raise HTTPException(
             503, "The agent service is unavailable. Start it and try again."

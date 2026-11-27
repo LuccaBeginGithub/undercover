@@ -7,11 +7,12 @@ from typing import Annotated
 
 import httpx
 import jwt
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
 from backend import store
+from undercover_core.service_auth import AGENT_KEY_HEADER, require_agent
 
 router = APIRouter(prefix="/api")
 bearer = HTTPBearer(auto_error=False)
@@ -49,8 +50,11 @@ def signing_keys():
 
 
 def current_handler(
+    request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> Handler:
+    if AGENT_KEY_HEADER in request.headers:
+        raise HTTPException(401, "Use a handler session for this operation.")
     if credentials is None:
         raise HTTPException(401, "Sign in with a handler account.")
     issuer, keys = signing_keys()
@@ -83,6 +87,16 @@ def current_handler(
 
 
 SignedIn = Annotated[Handler, Depends(current_handler)]
+
+
+def handler_or_agent(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> None:
+    if AGENT_KEY_HEADER in request.headers:
+        require_agent(request)
+    else:
+        current_handler(request, credentials)
 
 
 def senior_handler(handler: SignedIn) -> Handler:

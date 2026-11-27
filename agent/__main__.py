@@ -3,11 +3,9 @@
 from argparse import ArgumentParser
 from urllib.parse import quote
 
-import httpx
 from dotenv import load_dotenv
 
 from agent.main import backend
-from backend.agent_client import agent_url
 
 
 def main() -> None:
@@ -17,17 +15,7 @@ def main() -> None:
     load_dotenv()
     claim_id = quote(options.claim_id, safe="")
     with backend() as client:
-        response = client.get(f"/api/claims/{claim_id}")
-        if response.is_success:
-            claim = response.json()
-            if claim["evaluation_copy"]:
-                parser.exit(1, "Evaluation claims are worked by their evaluation.\n")
-            if claim["status"] == "in_progress":
-                response = httpx.post(
-                    f"{agent_url()}/claims/{claim_id}/resume", timeout=3
-                )
-            else:
-                response = client.post(f"/api/claims/{claim_id}/run")
+        response = client.post(f"/api/agent/claims/{claim_id}/review")
         if response.is_error:
             parser.exit(1, f"{response.json().get('detail', response.reason_phrase)}\n")
         print(response.json())

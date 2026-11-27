@@ -3,11 +3,14 @@
 import re
 from typing import Literal, TypedDict
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from backend import store
+from backend.auth import handler_or_agent
 
-router = APIRouter(prefix="/api/reference-sections")
+router = APIRouter(
+    prefix="/api/reference-sections", dependencies=[Depends(handler_or_agent)]
+)
 Document = Literal["wording", "manual"]
 DOCUMENTS: tuple[Document, ...] = ("wording", "manual")
 

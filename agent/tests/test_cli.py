@@ -1,42 +1,34 @@
 import sys
 
 import httpx
-import pytest
 
 from agent import __main__ as cli
+from undercover_core.service_auth import (
+    AGENT_KEY_ENV,
+    AGENT_KEY_HEADER,
+    attach_agent_key,
+)
 
 
-@pytest.mark.parametrize("status", ["waiting", "in_progress"])
-def test_cli_starts_or_resumes_named_claim(monkeypatch, status):
+def test_cli_loads_agent_key_before_sending_review_request(monkeypatch):
     requests = []
 
     def handle(request):
-        requests.append((request.method, request.url.path))
-        if request.method == "GET":
-            return httpx.Response(
-                200, json={"status": status, "evaluation_copy": False}
-            )
+        requests.append(
+            (request.method, request.url.path, request.headers.get(AGENT_KEY_HEADER))
+        )
         return httpx.Response(202, json={"accepted": True})
 
-    def client():
-        return httpx.Client(
-            base_url="http://test", transport=httpx.MockTransport(handle)
-        )
-
-    def notify(url, *, timeout):
-        with client() as api:
-            return api.post(url)
-
-    monkeypatch.setattr(cli, "backend", client)
-    monkeypatch.setattr(cli.httpx, "post", notify)
+    client = httpx.Client(
+        base_url="http://test",
+        transport=httpx.MockTransport(handle),
+        event_hooks={"request": [attach_agent_key]},
+    )
+    monkeypatch.delenv(AGENT_KEY_ENV)
+    monkeypatch.setattr(
+        cli, "load_dotenv", lambda: monkeypatch.setenv(AGENT_KEY_ENV, "loaded")
+    )
+    monkeypatch.setattr(cli, "backend", lambda: client)
     monkeypatch.setattr(sys, "argv", ["agent", "CLM-1001"])
     cli.main()
-    assert requests == [
-        ("GET", "/api/claims/CLM-1001"),
-        (
-            "POST",
-            "/api/claims/CLM-1001/run"
-            if status == "waiting"
-            else "/claims/CLM-1001/resume",
-        ),
-    ]
+    assert requests == [("POST", "/api/agent/claims/CLM-1001/review", "loaded")]

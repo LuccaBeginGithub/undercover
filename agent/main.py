@@ -14,6 +14,7 @@ from pydantic import SecretStr
 from agent import checkpoints, graph
 from agent.model_choice import DEFAULT_MODEL, select_model
 from agent.tracing import claim_config
+from undercover_core.service_auth import attach_agent_key
 
 BACKEND_URL = "http://127.0.0.1:8000"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
@@ -33,7 +34,9 @@ class SavedReview:
 def backend() -> httpx.Client:
     """Return a client for the UnderCover backend."""
     return httpx.Client(
-        base_url=os.getenv("UNDERCOVER_API_URL", BACKEND_URL), timeout=130
+        base_url=os.getenv("UNDERCOVER_API_URL", BACKEND_URL),
+        timeout=130,
+        event_hooks={"request": [attach_agent_key]},
     )
 
 

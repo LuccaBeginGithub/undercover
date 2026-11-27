@@ -2,7 +2,7 @@
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from starlette.concurrency import run_in_threadpool
 
 from backend import (
@@ -50,35 +50,55 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.get("/api/claims", operation_id="list_claims")
+@app.get(
+    "/api/claims",
+    operation_id="list_claims",
+    dependencies=[Depends(auth.handler_or_agent)],
+)
 def list_claims() -> list[dict]:
     """List the claims in queue order."""
     with store.database() as db:
         return store.queue(db)
 
 
-@app.get("/api/claims/{claim_id}", operation_id="read_claim")
+@app.get(
+    "/api/claims/{claim_id}",
+    operation_id="read_claim",
+    dependencies=[Depends(auth.handler_or_agent)],
+)
 def read_claim(claim_id: str) -> dict:
     """Read the claim, supporting evidence and policy terms."""
     with store.database() as db:
         return store.detail(db, claim_id)
 
 
-@app.get("/api/policy-wording", operation_id="read_wording")
+@app.get(
+    "/api/policy-wording",
+    operation_id="read_wording",
+    dependencies=[Depends(auth.current_handler)],
+)
 def read_wording() -> str:
     """Read the full policy wording."""
     with store.database() as db:
         return store.setting(db, "wording")
 
 
-@app.get("/api/instructions", operation_id="read_instructions")
+@app.get(
+    "/api/instructions",
+    operation_id="read_instructions",
+    dependencies=[Depends(auth.handler_or_agent)],
+)
 def read_instructions() -> str:
     """Read the claim agent's instructions."""
     with store.database() as db:
         return configuration.current(db)["instructions"]
 
 
-@app.get("/api/handlers", operation_id="list_handlers")
+@app.get(
+    "/api/handlers",
+    operation_id="list_handlers",
+    dependencies=[Depends(auth.current_handler)],
+)
 def list_handlers() -> list[dict]:
     """List the claims handlers."""
     with store.database() as db:
