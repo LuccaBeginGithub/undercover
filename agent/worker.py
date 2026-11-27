@@ -299,8 +299,4 @@ class Worker:
             for run_id in response.json()["evaluations"]:
                 self.clear_evaluation(client, run_id)
             client.post("/api/improver/recover").raise_for_status()
-            response = client.get("/api/agent/signed-work")
-            response.raise_for_status()
-            for claim_id in response.json():
-                self.wake_claim(claim_id)
         self.ready.set()

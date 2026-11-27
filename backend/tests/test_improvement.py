@@ -81,7 +81,12 @@ def test_settings_apply_to_future_decisions_and_audit(client):
     assert client.get(ROUND + "/status").json()["settings"] == before
     assert (
         client.post("/api/claims/CLM-1001/payment", json={"amount": 800}).status_code
-        == 200
+        == 403
+    )
+    held = client.post("/api/agent/claims/CLM-1001/payment-hold").json()
+    assert held["status"] == "waiting_for_sign_off"
+    assert (
+        client.post("/api/claims/CLM-1001/sign-off").json()["payment"]["amount"] == 800
     )
     assert decision("CLM-1002")["status"] == "waiting_for_sign_off"
 

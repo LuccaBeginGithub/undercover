@@ -126,19 +126,6 @@ def fixture_screening(messages):
     }
 
 
-def delay_signed_off_claims() -> None:
-    run = agent.run
-
-    def delayed(claim_id, thread_id, **kwargs):
-        with agent.backend() as client:
-            claim = client.get(f"/api/claims/{claim_id}").json()
-        if claim.get("signoff"):
-            time.sleep(1.5)
-        return run(claim_id, thread_id, **kwargs)
-
-    agent.run = delayed
-
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8011)
@@ -155,7 +142,6 @@ if __name__ == "__main__":
             agent.model = PilotModel
             agent.screening_model = lambda: fixture_screening
             improver.model = ImproverModel
-            delay_signed_off_claims()
             uvicorn.run("agent.service:app", host="127.0.0.1", port=options.port)
         else:
             os.environ["OPENROUTER_API_KEY"] = "test-judge-key"

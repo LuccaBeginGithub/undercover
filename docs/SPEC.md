@@ -19,7 +19,7 @@ Handlers choose how many claim agents to run at once and start a dispatch. The d
 
 Handlers can also run an evaluation on copies from either labelled set, choosing all 25 claims or its five tiny claims. Approvals above the limit count as evaluated while they await sign-off. Evaluation copies cannot be signed off.
 
-When an approval needs sign-off, the claim agent pauses. The handler's sign-off moves the claim to **In progress** until the agent resumes and records the simulated payment. The sign-off stands if the agent is offline.
+When an approval needs sign-off, the claim waits for a senior handler. Signing off records the sign-off and the exact simulated payment in one transaction and sets the claim to **Decided**, even when the agent is offline.
 
 Our goal is to handle claims straight through, as accurately as our handlers do.
 
@@ -43,6 +43,8 @@ The improver proposes versioned changes to the claim agent's instructions, model
 ## Rules
 
 - A payout over the approval limit in effect when the decision was made needs a senior handler's sign-off. The initial limit is $1,000. The agent can approve such a claim, but the payment waits until a handler signs off. The system must block the payment until then, even if the agent tries to pay.
+- The agent authenticates to the backend with a service key. Handler actions require their own verified session and the appropriate role. The agent's tools have a separate API description with eight operations.
+- A security model screens all customer-submitted claim evidence before the claim model reads it. Text that tries to instruct the handler sends the claim to a handler with the screening reason and zero payout. An unreadable or failed screen keeps the evidence from the claim model.
 - The policy wording is the contract. The claims manual governs how UnderCover interprets it, checks evidence and handles exceptions.
 - Handler decisions in `data/evals/` are used for scoring and grading. The claim agent sees only claim evidence. The improver can read handler decisions and reasons from the evaluation set and aggregate scores from the held-out set.
 - Amounts are in US dollars.

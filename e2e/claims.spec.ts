@@ -65,8 +65,8 @@ test("holds payment until a handler signs off", async ({ page }) => {
   );
   await page.getByRole("button", { name: "Sign off payment" }).click();
   expect(await (await signoffResponse).json()).toMatchObject({
-    status: "in_progress",
-    payment: null,
+    status: "decided",
+    payment: { amount: 1000.01, handler_id: "HND-01" },
     signoff: { handler_id: "HND-01" },
   });
   await expect(

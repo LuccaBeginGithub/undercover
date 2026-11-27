@@ -203,6 +203,11 @@ def initialize(directory: Path = DATA, *, reset: bool = False) -> None:
                 "ALTER TABLE claim_model_usage "
                 "ADD COLUMN kind TEXT NOT NULL DEFAULT 'claim'"
             )
+        decision_columns = inspect(db).get_columns(schema.decisions.name)
+        if all(column["name"] != "approval_limit_cents" for column in decision_columns):
+            db.exec_driver_sql(
+                "ALTER TABLE decisions ADD COLUMN approval_limit_cents BIGINT"
+            )
         if reset:
             clear_pilot_data(db)
         if db.execute(select(schema.settings.c.key).limit(1)).first() is None:
@@ -242,7 +247,7 @@ def detail_row(db: Connection, claim_id: str):
         db.execute(
             text("""
             SELECT c.evidence, c.status, e.claim_id IS NOT NULL AS evaluation_copy,
-                d.outcome, d.cents AS decision_cents, d.reason,
+                d.outcome, d.cents AS decision_cents, d.reason, d.approval_limit_cents,
                 d.section, r.manual_version, r.manual_sections, r.calculation,
                 r.decided_at, r.decided_by, p.cents AS paid_cents, p.paid_at,
                 p.handler_id AS payment_handler, s.handler_id AS signing_handler,

@@ -283,11 +283,11 @@ def test_work_time_excludes_handler_wait(client, connected_agent, monkeypatch):
             db.exec_driver_sql(
                 "SELECT COUNT(*) FROM claim_work_slices WHERE run_id IS NULL"
             ).scalar_one()
-            == 1
+            == 0
         )
 
 
-def test_dispatch_skips_claim_already_resuming_after_signoff(
+def test_dispatch_skips_claim_already_paid_by_signoff(
     client, connected_agent, monkeypatch
 ):
     limit_queue("CLM-1001", "CLM-1002")
@@ -298,26 +298,9 @@ def test_dispatch_skips_claim_already_resuming_after_signoff(
         assert client.post(CLAIM + "/run").status_code == 202
     assert client.get(CLAIM).json()["status"] == "waiting_for_sign_off"
 
-    started, release = Event(), Event()
-    run = main.run
-
-    def resume(claim_id, *args, **kwargs):
-        if claim_id == "CLM-1001":
-            started.set()
-            assert release.wait(5)
-        return run(claim_id, *args, **kwargs)
-
-    monkeypatch.setattr(main, "run", resume)
+    assert client.post(CLAIM + "/sign-off").status_code == 200
     with connected_agent(client):
-        assert (
-            client.post(CLAIM + "/sign-off", json={"handler_id": "HND-01"}).status_code
-            == 200
-        )
-        try:
-            assert started.wait(5)
-            assert client.post(DISPATCH, json={"concurrency": 1}).status_code == 202
-        finally:
-            release.set()
+        assert client.post(DISPATCH, json={"concurrency": 1}).status_code == 202
     assert [row["claim_id"] for row in client.get(LATEST).json()["items"]] == [
         "CLM-1002"
     ]

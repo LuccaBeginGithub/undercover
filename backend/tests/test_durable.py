@@ -1,13 +1,15 @@
 import sqlite3
-from threading import Event
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.runnables import RunnableConfig
+from langgraph.graph import END, START, StateGraph
 
 from agent import graph, main
+from agent.checkpoints import open_saver
 from backend import agent_client, reviews, store
 from backend.main import app
 
@@ -58,7 +60,7 @@ def call_count(thread_id):
         ).scalar_one()
 
 
-def test_signoff_survives_agent_downtime(client, connected_agent, monkeypatch):
+def test_signoff_pays_during_agent_downtime(client, connected_agent, monkeypatch):
     monkeypatch.setattr(
         main,
         "model",
@@ -74,16 +76,11 @@ def test_signoff_survives_agent_downtime(client, connected_agent, monkeypatch):
 
     monkeypatch.setattr(agent_client, "notify", NOTIFY)
     monkeypatch.setattr(agent_client.httpx, "post", unavailable)
-    pending = client.post(CLAIM + "/sign-off", json={"handler_id": "HND-01"}).json()
-    assert pending["status"] == "in_progress"
-    assert pending["payment"] is None
-
-    with connected_agent(client) as agent:
-        assert agent.post("/claims/CLM-1001/resume").status_code == 202
-        assert agent.post("/claims/CLM-1001/resume").status_code == 202
+    paid = client.post(CLAIM + "/sign-off", json={"handler_id": "HND-01"}).json()
+    assert paid["status"] == "decided"
     saved = client.get(CLAIM).json()
     assert saved["payment"]["handler_id"] == "HND-01"
-    assert saved["payment"]["signed_off_at"] == pending["signoff"]["signed_off_at"]
+    assert saved["payment"]["signed_off_at"] == paid["signoff"]["signed_off_at"]
     assert call_count(thread_id) == 2
     assert (
         sum(
@@ -180,6 +177,8 @@ def test_existing_sqlite_history(tmp_path, monkeypatch):
                 cents INTEGER, reason TEXT, section TEXT);
             CREATE TABLE payments(claim_id TEXT PRIMARY KEY, cents INTEGER,
                 handler_id TEXT, paid_at TEXT);
+            CREATE TABLE signoffs(claim_id TEXT PRIMARY KEY, handler_id TEXT,
+                signed_off_at TEXT);
             CREATE TABLE activity(id INTEGER PRIMARY KEY, claim_id TEXT, message TEXT,
                 recorded_at TEXT);
             INSERT INTO claims VALUES ('CLM-0001', '{}', 'decided');
@@ -188,6 +187,10 @@ def test_existing_sqlite_history(tmp_path, monkeypatch):
                 ('CLM-0001', 'approve', 110000, 'Approved.', '5');
             INSERT INTO payments VALUES ('CLM-0001', 110000, 'HND-01', '2026-04-01');
             INSERT INTO activity VALUES (1, 'CLM-0001', 'Paid.', '2026-04-01');
+            INSERT INTO claims VALUES ('CLM-0002', '{}', 'in_progress');
+            INSERT INTO decisions VALUES
+                ('CLM-0002', 'approve', 120000, 'Approved.', '5');
+            INSERT INTO signoffs VALUES ('CLM-0002', 'HND-01', '2026-04-02');
         """)
     with TestClient(app) as client:
         claim = client.get("/api/claims/CLM-0001").json()
@@ -196,6 +199,14 @@ def test_existing_sqlite_history(tmp_path, monkeypatch):
         assert (
             client.get("/api/claims/CLM-0001/activity").json()[0]["message"] == "Paid."
         )
+        settled = client.get("/api/claims/CLM-0002").json()
+        assert settled["status"] == "decided"
+        assert settled["payment"]["amount"] == 1200
+        assert settled["payment"]["handler_id"] == "HND-01"
+        assert settled["payment"]["signed_off_at"] == "2026-04-02"
+    with TestClient(app) as client:
+        steps = client.get("/api/claims/CLM-0002/activity").json()
+        assert sum(v["message"] == "Simulated payment recorded." for v in steps) == 1
 
 
 def test_model_limit_survives_starting_a_new_runner(client, monkeypatch):
@@ -209,32 +220,58 @@ def test_model_limit_survives_starting_a_new_runner(client, monkeypatch):
         main.run("CLM-1001", thread, ScriptedModel(messages=iter([])))
 
 
-def test_signoff_before_interrupt_is_checkpointed(client, connected_agent, monkeypatch):
+def test_resume_legacy_approval_never_calls_agent_payment(client, monkeypatch):
+    claim_id = "CLM-1001"
+    thread_id = client.post(CLAIM + "/run").json()["thread_id"]
+    old_record = client.post(
+        CLAIM + "/decision",
+        json={
+            "outcome": "approve",
+            "payout": 1100,
+            "reason": "Covered.",
+            "section": "3",
+        },
+    ).json()
+    config = RunnableConfig(configurable={"thread_id": thread_id})
+    legacy = StateGraph(graph.ClaimState)
+    legacy.add_node("approval", graph.wait_for_signoff)
+    legacy.add_node("pay", lambda state: {})
+    legacy.add_edge(START, "approval")
+    legacy.add_edge("approval", "pay")
+    legacy.add_edge("pay", END)
+    requests = []
 
-    entering, release = Event(), Event()
-    interrupt = graph.wait_for_signoff
+    def observed_client():
+        observed = TestClient(app)
+        observed.event_hooks["request"].append(
+            lambda request: requests.append(request.url.path)
+        )
+        return observed
 
-    def paused(state):
-        entering.set()
-        assert release.wait(5)
-        interrupt(state)
-
-    monkeypatch.setattr(graph, "wait_for_signoff", paused)
-    monkeypatch.setattr(
-        main,
-        "model",
-        lambda: ScriptedModel(messages=iter([approval(1100)])),
-    )
-    with connected_agent(client):
-        thread = client.post(CLAIM + "/run").json()["thread_id"]
-        try:
-            assert entering.wait(5)
-            response = client.post(CLAIM + "/sign-off", json={"handler_id": "HND-01"})
-            assert response.json()["status"] == "in_progress"
-        finally:
-            release.set()
-    assert client.get(CLAIM).json()["payment"]["amount"] == 1100
-    assert call_count(thread) == 2
+    monkeypatch.setattr(main, "backend", observed_client)
+    with open_saver() as saver:
+        old_graph = legacy.compile(checkpointer=saver)
+        old_graph.invoke(
+            graph.ClaimState(
+                claim_id=claim_id,
+                thread_id=thread_id,
+                messages=[HumanMessage(content="Original review")],
+                draft=None,
+                recorded=graph.settlement_fields(old_record),
+            ),
+            config,
+        )
+        assert old_graph.get_state(config).interrupts
+        paid = client.post(CLAIM + "/sign-off").json()
+        result = main.run(
+            claim_id,
+            thread_id,
+            ScriptedModel(messages=iter([])),
+            saved=main.SavedReview(saver, paid["signoff"]),
+        )
+    assert result == "Original review"
+    assert requests == []
+    assert paid["payment"]["amount"] == 1100
 
 
 def test_backend_refusals_reach_the_model(client, monkeypatch):

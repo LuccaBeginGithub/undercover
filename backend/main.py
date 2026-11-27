@@ -6,6 +6,7 @@ from fastapi import Depends, FastAPI
 from starlette.concurrency import run_in_threadpool
 
 from backend import (
+    agent_api,
     auth,
     configuration,
     configuration_api,
@@ -23,6 +24,7 @@ from backend import (
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await run_in_threadpool(store.initialize)
+    await run_in_threadpool(settlement.settle_legacy_signoffs)
     try:
         yield
     finally:
@@ -31,11 +33,13 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="UnderCover", lifespan=lifespan)
 app.include_router(auth.router)
+app.include_router(agent_api.router)
+app.include_router(agent_api.tools)
 app.include_router(round_api.router)
 app.include_router(round_api.internal)
 app.include_router(configuration_api.router)
 app.include_router(settlement.router)
-app.include_router(settlement.screening_router)
+app.include_router(settlement.internal)
 app.include_router(payout_api.router)
 app.include_router(reviews.router)
 app.include_router(reviews.agent_router)

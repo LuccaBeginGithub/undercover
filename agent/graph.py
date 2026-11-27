@@ -12,11 +12,12 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
+from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
-from langgraph.types import Command, interrupt
+from langgraph.types import Command, StateSnapshot, interrupt
 
 from agent import screening
-from agent.tools import claim_tools
+from agent.tools import claim_evidence, claim_tools
 from agent.usage import reported_usage
 
 
@@ -49,9 +50,13 @@ def after_record(state: ClaimState) -> str:
     record = state.get("recorded")
     if not record:
         return "model"
-    if record["decision"]["outcome"] != "approve" or record["payment"]:
+    if (
+        record["decision"]["outcome"] != "approve"
+        or record["payment"]
+        or record["status"] == "waiting_for_sign_off"
+    ):
         return END
-    return "approval" if record["status"] == "waiting_for_sign_off" else "pay"
+    return "pay"
 
 
 def after_start(state: ClaimState) -> str:
@@ -206,6 +211,10 @@ class ClaimReview:
     def pay(self, state: ClaimState) -> dict:
         payout = state["recorded"]["decision"]["payout"]
         response = self.client.post(f"{self.path}/payment", json={"amount": payout})
+        if response.status_code == HTTPStatus.FORBIDDEN:
+            response = self.client.post(
+                f"/api/agent/claims/{self.claim_id}/payment-hold"
+            )
         response.raise_for_status()
         return {"recorded": settlement_fields(response.json())}
 
@@ -216,11 +225,9 @@ class ClaimReview:
         builder.add_node("model", self.ask_model)
         builder.add_node("tools", ToolNode(self.tools))
         builder.add_node("record", self.record)
-        builder.add_node("approval", wait_for_signoff)
+        builder.add_node("approval", wait_for_signoff)  # Saved by earlier versions.
         builder.add_node("pay", self.pay)
-        builder.add_conditional_edges(
-            START, after_start, ["screen", "approval", "pay", END]
-        )
+        builder.add_conditional_edges(START, after_start, ["screen", "pay", END])
         builder.add_edge("screen", "screen_result")
         builder.add_conditional_edges(
             "screen_result", after_screen_result, ["model", END]
@@ -229,17 +236,13 @@ class ClaimReview:
             "model", after_model, ["screen_result", "tools", END]
         )
         builder.add_conditional_edges("tools", after_tools, ["record", "model"])
-        builder.add_conditional_edges(
-            "record", after_record, ["approval", "pay", "model", END]
-        )
-        builder.add_edge("approval", "pay")
+        builder.add_conditional_edges("record", after_record, ["pay", "model", END])
+        builder.add_edge("approval", END)
         builder.add_edge("pay", END)
         return builder.compile(checkpointer=saver)
 
     def read_claim(self) -> dict:
-        response = self.client.get(self.path)
-        response.raise_for_status()
-        return response.json()
+        return claim_evidence(self.client, self.claim_id)
 
     def initial_state(self, claim: dict, config: RunnableConfig) -> ClaimState:
         initial = ClaimState(
@@ -272,8 +275,8 @@ class ClaimReview:
                 if signed
                 else saved.values
             )
-        elif saved.next and not saved.interrupts:
-            result = graph.invoke(None, config, durability="sync")
+        elif saved.next:
+            result = self.resume_running(graph, saved, config)
         else:
             result = saved.values
 
@@ -285,3 +288,17 @@ class ClaimReview:
                 )
         messages = result.get("messages", [])
         return messages[-1].text if messages else ""
+
+    def resume_running(
+        self,
+        graph: CompiledStateGraph,
+        saved: StateSnapshot,
+        config: RunnableConfig,
+    ) -> dict:
+        if saved.next == ("pay",):
+            claim = self.read_claim()
+            if claim["payment"]:
+                settled = {"recorded": settlement_fields(claim)}
+                graph.update_state(config, settled, as_node="pay")
+                return {**saved.values, **settled}
+        return graph.invoke(None, config, durability="sync")

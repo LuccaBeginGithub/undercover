@@ -71,7 +71,29 @@ def section_index() -> list[Heading]:
     ]
 
 
-@router.get("/{document}/{number}", operation_id="read_reference_section")
+@router.get("/search", operation_id="search_documents")
+def search_documents(query: str) -> list[Heading]:
+    """Find numbered reference sections that contain every query word."""
+    terms = query.casefold().split()
+    if not terms:
+        raise HTTPException(422, "Enter a search query.")
+    matches = []
+    for document in DOCUMENTS:
+        for section in sections(document):
+            content = f"{section['title']} {section['text']}".casefold()
+            if all(term in content for term in terms):
+                matches.append(
+                    Heading(
+                        document=document,
+                        version=section["version"],
+                        number=section["number"],
+                        title=section["title"],
+                    )
+                )
+    return matches
+
+
+@router.get("/{document}/{number}", operation_id="read_section")
 def read_section(document: str, number: int) -> Section:
     """Read one numbered section of the wording or manual."""
     if document in ("wording", "manual"):

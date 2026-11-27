@@ -80,20 +80,6 @@ def finish(db: Connection, claim_id: str, failed: bool) -> None:
     store.event(db, claim_id, "Review failed." if failed else "Review finished.")
 
 
-@agent_router.get("/signed-work", operation_id="read_signed_work")
-def signed_work() -> list[str]:
-    """List saved sign-offs still awaiting payment."""
-    with store.database() as db:
-        return list(
-            db.execute(
-                text("""
-            SELECT c.id FROM claims c JOIN signoffs s ON s.claim_id=c.id
-            WHERE c.status='in_progress'
-        """)
-            ).scalars()
-        )
-
-
 @agent_router.post("/claims/{claim_id}/work", operation_id="acquire_claim_work")
 def acquire_claim(claim_id: str, request: WorkRequest) -> dict | None:
     """Start or resume a single claim and open its work segment."""

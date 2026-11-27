@@ -34,6 +34,7 @@ decisions = Table(
     Column("cents", BigInteger, nullable=False),
     Column("reason", Text, nullable=False),
     Column("section", Text, nullable=False),
+    Column("approval_limit_cents", BigInteger),
 )
 payments = Table(
     "payments",

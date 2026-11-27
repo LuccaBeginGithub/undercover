@@ -76,9 +76,7 @@ def claim_tools(client: httpx.Client, claim_id: str, on_step: Callable[[str], No
     @tool
     def read_claim() -> dict:
         """Read the assigned claim, documents, customer history, policy and plan."""
-        response = client.get(path)
-        response.raise_for_status()
-        claim = response.json()
+        claim = claim_evidence(client, claim_id)
         policy_id = claim["policy"]["policy_id"]
         plan_name = claim["plan"]["name"]
         on_step(f"Read policy {policy_id} ({plan_name}), documents and history.")
@@ -119,3 +117,9 @@ def claim_tools(client: httpx.Client, claim_id: str, on_step: Callable[[str], No
         payout_tool(client, path, on_step),
         record_decision,
     ]
+
+
+def claim_evidence(client: httpx.Client, claim_id: str) -> dict:
+    response = client.get(f"/api/agent/claims/{claim_id}")
+    response.raise_for_status()
+    return response.json()
