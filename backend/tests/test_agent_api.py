@@ -8,7 +8,7 @@ SPEC = "/api/agent/openapi.json"
 CLAIM = "/api/agent/claims/CLM-1001"
 
 
-def test_agent_schema_only_exposes_eight_tools(tmp_path, monkeypatch):
+def test_agent_schema_only_exposes_six_tools(tmp_path, monkeypatch):
     monkeypatch.setenv("UNDERCOVER_DB", str(tmp_path / "agent-api.db"))
     with TestClient(app, headers={}) as client:
         assert client.get(SPEC).status_code == 401
@@ -25,8 +25,6 @@ def test_agent_schema_only_exposes_eight_tools(tmp_path, monkeypatch):
         "get_claim",
         "get_policy",
         "get_claim_history",
-        "search_documents",
-        "read_section",
         "calculate_payout",
         "record_decision",
         "pay_claim",
@@ -56,10 +54,4 @@ def test_claim_tools_match_the_assigned_claim(tmp_path, monkeypatch):
             client.get(CLAIM + "/history").json()
             == claim["customer"]["previous_claims"]
         )
-        found = client.get(
-            "/api/reference-sections/search", params={"query": "meals receipts"}
-        ).json()
-        assert any(
-            match["document"] == "manual" and match["number"] == 10 for match in found
-        )
-        assert client.get("/api/reference-sections/manual/10").json()["number"] == 10
+        assert client.get("/api/reference-sections/manual/10").status_code == 404

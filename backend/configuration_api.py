@@ -31,7 +31,7 @@ def read_configuration(_handler: SignedIn) -> dict:
 def agent_configuration() -> dict:
     """Read the claim agent's current runtime configuration."""
     with store.database() as db:
-        value = configuration.current(db)
+        value = configuration.for_run(db, None)
     return {
         key: value[key] for key in ("id", "instructions", "model", "reasoning_effort")
     }

@@ -1,6 +1,7 @@
 """Keep the automated suite isolated from hosted services."""
 
 import pytest
+from functools import cache
 
 
 @pytest.fixture(autouse=True)
@@ -8,6 +9,7 @@ def offline_environment(monkeypatch):
     for name in (
         "DATABASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "OPENROUTER_API_KEY",
         "UNDERCOVER_GATEWAY_URL", "UNDERCOVER_CONTEXT", "UNDERCOVER_CUSTOMER_MEMORY_ENABLED",
+        "UNDERCOVER_CONTEXT_KEY",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
@@ -27,3 +29,23 @@ def offline_screening(monkeypatch):
         }
 
     monkeypatch.setattr(main, "screening_model", lambda: clean)
+
+
+@cache
+def context_catalog():
+    from context.catalog import Catalog
+    return Catalog()
+
+
+@pytest.fixture(autouse=True)
+def offline_context(monkeypatch):
+    from undercover_core.mcp_client import McpRemote
+
+    remote_call = McpRemote.call
+
+    def lookup(remote, name, args):
+        if remote.source == "context":
+            return context_catalog().invoke(name, args)
+        return remote_call(remote, name, args)
+
+    monkeypatch.setattr(McpRemote, "call", lookup)

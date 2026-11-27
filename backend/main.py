@@ -49,7 +49,6 @@ app.include_router(reviews.agent_router)
 app.include_router(runs.router)
 app.include_router(runs.agent_router)
 app.include_router(metrics.router)
-app.include_router(references.router)
 
 
 @app.get("/api/health", operation_id="health")
@@ -88,7 +87,7 @@ def read_claim(claim_id: str) -> dict:
 def read_wording() -> str:
     """Read the full policy wording."""
     with store.database() as db:
-        return store.setting(db, "wording")
+        return references.get(db, "wording")["content"]
 
 
 @app.get(
@@ -99,7 +98,7 @@ def read_wording() -> str:
 def read_instructions() -> str:
     """Read the claim agent's instructions."""
     with store.database() as db:
-        return configuration.current(db)["instructions"]
+        return configuration.for_run(db, None)["instructions"]
 
 
 @app.get(

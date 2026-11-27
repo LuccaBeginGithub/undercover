@@ -26,6 +26,13 @@ settings = Table(
     Column("key", Text, primary_key=True),
     Column("value", Text),
 )
+reference_documents = Table(
+    "reference_documents",
+    metadata,
+    Column("name", Text, primary_key=True),
+    Column("version", Text, nullable=False),
+    Column("content", Text, nullable=False),
+)
 decisions = Table(
     "decisions",
     metadata,

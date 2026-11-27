@@ -71,7 +71,8 @@ def record_decision(claim_id: str, decision: Decision) -> dict:
 )
 def record_agent_decision(claim_id: str, decision: AgentDecision) -> dict:
     """Record the claim agent's decision, calculation and references."""
-    valid = {s["number"] for s in references.sections("manual")}
+    with store.database() as db:
+        valid = {s["number"] for s in references.sections(db, "manual")}
     if not set(decision.manual_sections) <= valid:
         raise HTTPException(422, "The cited manual section does not exist.")
     return save_decision(claim_id, decision)
@@ -119,7 +120,7 @@ def save_references(
     db.execute(
         schema.decision_references.insert().values(
             claim_id=claim_id,
-            manual_version=references.version(references.manual()),
+            manual_version=references.get(db, "manual")["version"],
             manual_sections=json.dumps(list(dict.fromkeys(cited))),
             calculation=decision.calculation
             if isinstance(decision, AgentDecision)

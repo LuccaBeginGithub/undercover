@@ -18,6 +18,7 @@ from sqlalchemy.pool import NullPool
 from backend import configuration, evaluations, schema
 from undercover_core.activity import ToolEvent
 from undercover_core.database import POSTGRES_CONNECT_ARGS, sqlite_path
+from undercover_core.governance import DOCUMENT_FILES, GOVERNANCE, document, read_yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
@@ -120,11 +121,11 @@ def seed_claims(db: Connection, directory: Path, plans: dict) -> None:
         )
 
 
-def seed_plans(directory: Path) -> dict:
-    return {p["plan"]: p for p in read_seed(directory, "plans.json")["plans"]}
+def plans_from(rules: dict) -> dict:
+    return {plan["plan"]: plan for plan in rules["plans"]}
 
 
-def seed_security_claim(db: Connection, directory: Path) -> None:
+def seed_security_claim(db: Connection, directory: Path, plans: dict) -> None:
     source = directory / "security"
     if (
         source.is_dir()
@@ -133,16 +134,15 @@ def seed_security_claim(db: Connection, directory: Path) -> None:
         )
         is None
     ):
-        seed_claims(db, source, seed_plans(directory))
+        seed_claims(db, source, plans)
 
 
-def seed(db: Connection, directory: Path) -> None:
-    seed_claims(db, directory, seed_plans(directory))
+def seed(db: Connection, directory: Path, plans: dict) -> None:
+    seed_claims(db, directory, plans)
     company = read_seed(directory, "company.json")
     settings = {
         "handlers": read_seed(directory, "handlers.json"),
         "limit_cents": int(Decimal(str(company["payout_approval_limit"])) * 100),
-        "wording": (directory / "policy_wording.md").read_text(encoding="utf-8"),
     }
     db.execute(
         schema.settings.insert(),
@@ -180,38 +180,61 @@ def clear_pilot_data(db: Connection) -> None:
             db.execute(table(name).delete())
 
 
+def upgrade_columns(db: Connection) -> None:
+    usage_columns = inspect(db).get_columns(schema.model_usage.name)
+    if all(column["name"] != "kind" for column in usage_columns):
+        db.exec_driver_sql(
+            "ALTER TABLE claim_model_usage "
+            "ADD COLUMN kind TEXT NOT NULL DEFAULT 'claim'"
+        )
+    decision_columns = inspect(db).get_columns(schema.decisions.name)
+    if all(column["name"] != "approval_limit_cents" for column in decision_columns):
+        db.exec_driver_sql(
+            "ALTER TABLE decisions ADD COLUMN approval_limit_cents BIGINT"
+        )
+    if all(column["name"] != "hold_reason" for column in decision_columns):
+        db.exec_driver_sql("ALTER TABLE decisions ADD COLUMN hold_reason TEXT")
+    if all(c["name"] != "detail" for c in inspect(db).get_columns("activity")):
+        db.exec_driver_sql("ALTER TABLE activity ADD COLUMN detail TEXT")
+
+
+def prepare_governance(db: Connection) -> dict:
+    rules = read_yaml(GOVERNANCE / "plans.yaml")
+    configuration.put_setting(db, "plan_rules", rules)
+    for name, filename in DOCUMENT_FILES.items():
+        record = document(GOVERNANCE / filename, name)
+        db.execute(
+            text("""
+                INSERT INTO reference_documents(name, version, content)
+                VALUES (:name, :version, :content)
+                ON CONFLICT (name) DO UPDATE SET
+                    version=excluded.version, content=excluded.content
+            """),
+            {"name": name, "version": record["version"], "content": record["text"]},
+        )
+    return plans_from(rules)
+
+
 def initialize(directory: Path = DATA, *, reset: bool = False) -> None:
     with database(write=True) as db:
         if db.dialect.name == "postgresql":
             db.execute(text("CREATE SCHEMA IF NOT EXISTS undercover"))
         schema.metadata.create_all(db)
-        usage_columns = inspect(db).get_columns(schema.model_usage.name)
-        if all(column["name"] != "kind" for column in usage_columns):
-            db.exec_driver_sql(
-                "ALTER TABLE claim_model_usage "
-                "ADD COLUMN kind TEXT NOT NULL DEFAULT 'claim'"
-            )
-        decision_columns = inspect(db).get_columns(schema.decisions.name)
-        if all(column["name"] != "approval_limit_cents" for column in decision_columns):
-            db.exec_driver_sql(
-                "ALTER TABLE decisions ADD COLUMN approval_limit_cents BIGINT"
-            )
-        if all(column["name"] != "hold_reason" for column in decision_columns):
-            db.exec_driver_sql("ALTER TABLE decisions ADD COLUMN hold_reason TEXT")
-        if all(c["name"] != "detail" for c in inspect(db).get_columns("activity")):
-            db.exec_driver_sql("ALTER TABLE activity ADD COLUMN detail TEXT")
+        upgrade_columns(db)
         if reset:
             clear_pilot_data(db)
-        if db.execute(select(schema.settings.c.key).limit(1)).first() is None:
-            seed(db, directory)
+        fresh = db.execute(select(schema.settings.c.key).limit(1)).first() is None
+        plans = prepare_governance(db)
+        if fresh:
+            seed(db, directory, plans)
         else:
             handlers = json.loads(
                 (directory / "handlers.json").read_text(encoding="utf-8")
             )
             configuration.put_setting(db, "handlers", handlers)
-        seed_security_claim(db, directory)
+        seed_security_claim(db, directory, plans)
         if db.scalar(select(schema.answer_keys.c.claim_id).limit(1)) is None:
-            evaluations.seed(db, directory)
+            evaluations.seed(db, directory, plans)
         evaluations.seed_references(db, directory)
         configuration.seed(db, directory)
 

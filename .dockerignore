@@ -11,6 +11,10 @@
 !agent/**
 !undercover_core/
 !undercover_core/**
+!context/
+!context/**
+!gateway/
+!gateway/**
 !data/
 !data/**
 **/__pycache__/

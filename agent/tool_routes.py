@@ -5,8 +5,9 @@ from collections.abc import Callable
 
 import httpx
 
-from undercover_core.activity import ToolEvent
+from undercover_core.activity import Lookup, ToolEvent
 from undercover_core.mcp_client import McpRemote, ToolRefusal, backend_value
+from undercover_core.mcp_server import CONTEXT_URL
 from undercover_core.tool_contracts import APP_PREFIX, APP_TOOLS, CONTEXT_PREFIX
 
 
@@ -30,6 +31,10 @@ class ClaimRoute:
             if url
             else None
         )
+        self.context_service = McpRemote(
+            os.getenv("UNDERCOVER_CONTEXT", CONTEXT_URL),
+            os.getenv("UNDERCOVER_CONTEXT_KEY", ""),
+        )
 
     def direct(self, name: str, arguments: dict):
         spec = APP_TOOLS[name]
@@ -40,13 +45,21 @@ class ClaimRoute:
         return self.call(APP_PREFIX, name, arguments, self.direct)
 
     def context(self, name: str, arguments: dict):
-        return self.call(CONTEXT_PREFIX, name, arguments, self.local_document)
-
-    def local_document(self, name: str, arguments: dict):
-        if name == "read_section":
-            path = "/api/reference-sections/{document}/{number}".format(**arguments)
-            return backend_value(self.client.get(path))
-        return backend_value(self.client.get("/api/reference-sections"))
+        result = self.call(CONTEXT_PREFIX, name, arguments, self.context_service.call)
+        visible = CONTEXT_PREFIX + name if self.gateway else name
+        query = " ".join(map(str, arguments.values()))
+        entries = context_entries(name, query, result)
+        self.emit(
+            ToolEvent(
+                kind="lookup",
+                name=visible,
+                main_input=query,
+                source="context",
+                message=f"Looked up {query or name.replace('_', ' ')}.",
+                lookups=entries,
+            )
+        )
+        return result
 
     def call(
         self,
@@ -92,3 +105,22 @@ class ClaimRoute:
                 )
             )
             raise
+
+
+def context_entries(name: str, query: str, result: dict) -> list[Lookup]:
+    if name == "search_documents":
+        hits = result["matches"]
+        if hits:
+            return [
+                Lookup(
+                    **hit["source"], item=f"Section {hit['number']} · {hit['title']}"
+                )
+                for hit in hits
+            ]
+        return [Lookup(**source, item=query) for source in result["sources"]]
+    item = (
+        f"Section {result['number']} · {result['title']}"
+        if name == "read_section"
+        else result.get("term") or query or "Claim rules"
+    )
+    return [Lookup(**result["source"], item=item)]

@@ -10,19 +10,16 @@ from agent import main
 from backend import store
 from backend.main import app
 from undercover_core.service_auth import agent_headers
+from undercover_core.tool_contracts import APP_TOOLS, CONTEXT_TOOLS
 
 
 class StubModel(GenericFakeChatModel):
     """Replay scripted tool calls without a provider."""
 
     def bind_tools(self, tools, **kwargs):
-        assert {t.name for t in tools} == {
-            "read_claim",
-            "list_reference_sections",
-            "read_sections",
-            "record_decision",
-            "calculate_payout",
-        }
+        assert {t.name for t in tools} == (set(APP_TOOLS) - {"pay_claim"}) | set(
+            CONTEXT_TOOLS
+        )
         return self
 
 

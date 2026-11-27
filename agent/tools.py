@@ -4,12 +4,18 @@ from collections.abc import Callable
 from typing import Annotated, Literal, TypedDict
 
 from langchain_core.messages import ToolMessage
-from langchain_core.tools import InjectedToolCallId, tool
+from langchain_core.tools import InjectedToolCallId, StructuredTool, tool
 from langgraph.types import Command
 
 from agent.tool_routes import ClaimRoute
 from undercover_core.contracts import Benefit, Line
 from undercover_core.mcp_client import ToolRefusal
+from undercover_core.tool_contracts import (
+    APP_TOOLS,
+    CONTEXT_TOOLS,
+    Arguments,
+    ToolContract,
+)
 
 
 class DecisionBasis(TypedDict):
@@ -70,9 +76,23 @@ def record_decision(
     )
 
 
+def wrapped_tool(name: str, spec: ToolContract, request: Callable):
+    def run(**values):
+        try:
+            return request(name, values)
+        except ToolRefusal as error:
+            return {"error": error.reason, "source": error.source}
+
+    return StructuredTool.from_function(
+        run,
+        name=name,
+        description=spec.description,
+        args_schema=spec.inputs,
+    )
+
+
 def claim_tools(route: ClaimRoute, on_step: Callable[[str], None]):
-    @tool
-    def read_claim() -> dict:
+    def get_claim() -> dict:
         """Read the assigned claim, documents, customer history, policy and plan."""
         try:
             claim = route.app("get_claim", {})
@@ -87,7 +107,7 @@ def claim_tools(route: ClaimRoute, on_step: Callable[[str], None]):
     def list_reference_sections():
         """List the titles and numbers of policy wording and manual sections."""
         try:
-            return route.context("search_documents", {"query": ""})
+            return route.context("search_documents", {"query": ""})["matches"]
         except ToolRefusal as error:
             return {"error": error.reason, "source": error.source}
 
@@ -115,10 +135,29 @@ def claim_tools(route: ClaimRoute, on_step: Callable[[str], None]):
             results.append(section)
         return results
 
-    return [
-        read_claim,
-        list_reference_sections,
-        read_sections,
+    visible = [
+        tool(get_claim),
+        *[
+            wrapped_tool(
+                name, ToolContract(APP_TOOLS[name].description, Arguments), route.app
+            )
+            for name in ("get_policy", "get_claim_history")
+        ],
+        *[
+            wrapped_tool(name, spec, route.context)
+            for name, spec in CONTEXT_TOOLS.items()
+        ],
         payout_tool(route, on_step),
         record_decision,
     ]
+    legacy = [
+        StructuredTool.from_function(
+            get_claim,
+            name="read_claim",
+            description=APP_TOOLS["get_claim"].description,
+            args_schema=Arguments,
+        ),
+        list_reference_sections,
+        read_sections,
+    ]
+    return visible, legacy

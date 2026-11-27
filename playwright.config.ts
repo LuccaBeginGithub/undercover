@@ -10,6 +10,12 @@ export default defineConfig({
   use: { baseURL: dashboardURL },
   webServer: [
     {
+      command: "uv run -m uvicorn context.server:app --port 8013",
+      env: { UNDERCOVER_CONTEXT_KEY: "" },
+      url: "http://127.0.0.1:8013/health",
+      reuseExistingServer: false,
+    },
+    {
       command: "uv run -m uvicorn e2e.auth_server:app --port 8012",
       url: "http://127.0.0.1:8012/auth/v1/.well-known/jwks.json",
       reuseExistingServer: false,
@@ -25,7 +31,13 @@ export default defineConfig({
     },
     {
       command: "uv run -m e2e.pilot_server --agent --port 8003",
-      env: { PILOT_TEST_DELAY: "0.4", UNDERCOVER_API_URL: apiURL },
+      env: {
+        PILOT_TEST_DELAY: "0.4",
+        UNDERCOVER_API_URL: apiURL,
+        UNDERCOVER_CONTEXT: "http://127.0.0.1:8013/mcp",
+        UNDERCOVER_CONTEXT_KEY: "",
+        UNDERCOVER_GATEWAY_URL: "",
+      },
       url: "http://127.0.0.1:8003/health",
       reuseExistingServer: false,
     },

@@ -1,23 +1,16 @@
 """UnderCover's payout rules for an approved claim.
 
-The rules come from section 10 of the policy wording, the plan limits in data/plans.json
+The rules come from policy wording section 10, the plans in context/plans.yaml,
 and sections 6, 7 and 10 of the claims manual.
 """
 
-import json
+from functools import cache
 from math import ceil, inf
-from pathlib import Path
 from typing import TypedDict
 
 from undercover_core.contracts import Benefit, Line
+from undercover_core.governance import GOVERNANCE, read_yaml
 
-DATA = Path(__file__).parent.parent / "data"
-PLAN_DATA = json.loads((DATA / "plans.json").read_text(encoding="utf-8"))
-PLANS = {plan["plan"]: plan for plan in PLAN_DATA["plans"]}
-ADD_ONS = {add_on["add_on"]: add_on for add_on in PLAN_DATA["add_ons"]}
-DEDUCTIBLE_BENEFITS = PLAN_DATA["deductible_applies_to"]
-
-ELECTRONICS_PLUS_LIMIT = ADD_ONS["electronics_plus"]["electronics_per_item_limit"]
 CASH_LIMIT = 100.0
 HOTEL_NIGHT_LIMIT = 350.0
 MEALS_PER_TRAVELER_PER_DAY = 35.0
@@ -53,16 +46,34 @@ def step(description: str, amount: float) -> Step:
     return {"step": description, "amount": round(amount, 2)}
 
 
-def limit_for(line: Line, policy: dict) -> float:
+@cache
+def default_rules() -> dict:
+    return read_yaml(GOVERNANCE / "plans.yaml")
+
+
+def policy_terms(policy: dict) -> dict:
+    rules = policy["payout_rules"] if "payout_rules" in policy else default_rules()
+    return {
+        "plan": next(plan for plan in rules["plans"] if plan["plan"] == policy["plan"]),
+        "electronics_limit": next(
+            rule["electronics_per_item_limit"]
+            for rule in rules["add_ons"]
+            if rule["add_on"] == "electronics_plus"
+        ),
+        "deductible_applies_to": rules["deductible_applies_to"],
+    }
+
+
+def limit_for(line: Line, policy: dict, terms: dict) -> float:
     """Return the per-line limit for the claim's policy."""
-    plan = PLANS[policy["plan"]]
+    plan = terms["plan"]
     travelers = len(policy["travelers"])
     match line.kind:
         case "item":
             return plan["per_item_limit"] * line.quantity
         case "electronics":
             per_item = (
-                ELECTRONICS_PLUS_LIMIT
+                terms["electronics_limit"]
                 if "electronics_plus" in policy["add_ons"]
                 else plan["per_item_limit"]
             )
@@ -77,17 +88,17 @@ def limit_for(line: Line, policy: dict) -> float:
             return inf
 
 
-def eligible_amount(line: Line, policy: dict) -> Step:
+def eligible_amount(line: Line, policy: dict, terms: dict) -> Step:
     """Cap the claimed line at its policy limit."""
-    limit = limit_for(line, policy)
+    limit = limit_for(line, policy, terms)
     if line.amount > limit:
         return step(f"{line.description}, limited to ${limit:,.2f}", limit)
     return step(line.description, line.amount)
 
 
-def benefit_maximum(policy: dict, benefit: Benefit) -> float:
+def benefit_maximum(policy: dict, benefit: Benefit, plan: dict) -> float:
     """Return the benefit limit, including the trip cost cap."""
-    maximum = PLANS[policy["plan"]][BENEFIT_MAXIMUM[benefit]]
+    maximum = plan[BENEFIT_MAXIMUM[benefit]]
     if benefit in ("trip_cancellation", "trip_interruption"):
         return min(maximum, policy["trip"]["trip_cost"])
     return maximum
@@ -101,8 +112,9 @@ def work_out_payout(
     approval_limit: float,
 ) -> Payout:
     """Apply the limits and deductions in policy wording section 10."""
+    terms = policy_terms(policy)
     calculation = [
-        eligible_amount(line, policy) for line in lines if line.kind != "cash"
+        eligible_amount(line, policy, terms) for line in lines if line.kind != "cash"
     ]
     cash = sum(line.amount for line in lines if line.kind == "cash")
     if cash:
@@ -117,13 +129,13 @@ def work_out_payout(
         )
         total -= paid_by_others
 
-    if benefit in DEDUCTIBLE_BENEFITS and total > 0:
-        deductible = min(PLANS[policy["plan"]]["deductible"], total)
+    if benefit in terms["deductible_applies_to"] and total > 0:
+        deductible = min(terms["plan"]["deductible"], total)
         if deductible:
             calculation.append(step("Less the deductible", -deductible))
             total -= deductible
 
-    maximum = benefit_maximum(policy, benefit)
+    maximum = benefit_maximum(policy, benefit, terms["plan"])
     if total > maximum:
         calculation.append(
             step(

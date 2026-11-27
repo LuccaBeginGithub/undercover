@@ -10,7 +10,7 @@ from sqlalchemy import Connection, select, text
 
 from backend import agent_client, evaluations, metrics, runs, schema, settlement, store
 from backend.auth import SignedIn
-from backend.configuration import current, for_run
+from backend.configuration import for_run
 from backend.round_store import TERMINAL, can_start_claim
 from backend.round_store import read as read_round
 from undercover_core.activity import ToolEvent
@@ -106,7 +106,7 @@ def acquire(db: Connection, claim_id: str, run_id: str | None) -> dict | None:
         "thread_id": thread,
         "signoff": record["signoff"],
         "evaluation": record["evaluation_copy"],
-        "configuration": for_run(db, run_id) if run_id else current(db),
+        "configuration": for_run(db, run_id),
         "round_id": db.scalar(
             select(schema.run_versions.c.round_id).where(
                 schema.run_versions.c.run_id == run_id

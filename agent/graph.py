@@ -93,7 +93,7 @@ class ClaimReview:
         self.claim_id = route.claim_id
         self.report = report
         self.checker = checker
-        self.tools = claim_tools(route, report)
+        self.tools, self.legacy_tools = claim_tools(route, report)
         self.model = llm.bind_tools(self.tools, parallel_tool_calls=False)
         self.requested_model = getattr(llm, "model_name", None) or llm.get_name()
 
@@ -221,7 +221,7 @@ class ClaimReview:
         builder.add_node("screen", self.screen)
         builder.add_node("screen_result", self.screen_result)
         builder.add_node("model", self.ask_model)
-        builder.add_node("tools", ToolNode(self.tools))
+        builder.add_node("tools", ToolNode([*self.tools, *self.legacy_tools]))
         builder.add_node("record", self.record)
         builder.add_node("approval", wait_for_signoff)  # Saved by earlier versions.
         builder.add_node("pay", self.pay)

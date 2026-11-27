@@ -27,6 +27,7 @@ dependencies = [
     "plotly>=7.1.0",
     "psycopg[binary]>=3.3.6",
     "python-dotenv>=1.2.3",
+    "pyyaml>=6.0.3",
     "requests>=2.34.2",
     "sqlalchemy>=2.1.3",
     "tqdm>=4.70.1",
@@ -46,6 +47,7 @@ server = [
     "psycopg[binary]>=3.3.6",
     "pyjwt[crypto]>=2.15.1",
     "python-dotenv>=1.2.3",
+    "pyyaml>=6.0.3",
     "sqlalchemy>=2.1.3",
     "uvicorn>=0.54.0",
 ]
@@ -68,9 +70,15 @@ gateway = [
     "mcp>=1.30,<2",
     "uvicorn>=0.54.0",
 ]
+context = [
+    "mcp>=1.30,<2",
+    "python-dotenv>=1.2.3",
+    "pyyaml>=6.0.3",
+    "uvicorn>=0.54.0",
+]
 
 [tool.ruff]
-include = ["backend/**/*.py", "agent/**/*.py", "gateway/**/*.py", "undercover_core/**/*.py"]
+include = ["backend/**/*.py", "agent/**/*.py", "context/**/*.py", "gateway/**/*.py", "undercover_core/**/*.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "SIM", "UP", "PL", "S", "PT", "FAST", "C90", "PLR1702"]
@@ -84,19 +92,19 @@ max-complexity = 10
 "*/tests/*" = ["S101", "PLR2004"]
 
 [tool.pytest.ini_options]
-testpaths = ["backend", "agent", "gateway"]
+testpaths = ["backend", "agent", "context", "gateway"]
 pythonpath = ["."]
 addopts = "--import-mode=importlib --cov --cov-report=term-missing"
 
 [tool.coverage.run]
-source = ["backend", "agent", "gateway", "undercover_core"]
+source = ["backend", "agent", "context", "gateway", "undercover_core"]
 omit = ["*/tests/*"]
 
 [tool.coverage.report]
 fail_under = 80
 
 [tool.pyright]
-include = ["backend", "agent", "gateway", "undercover_core"]
+include = ["backend", "agent", "context", "gateway", "undercover_core"]
 venvPath = "."
 venv = ".venv"
 pythonVersion = "3.12"

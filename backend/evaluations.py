@@ -18,12 +18,11 @@ SETS = {
 }
 
 
-def seed(db: Connection, directory: Path) -> None:
+def seed(db: Connection, directory: Path, plans: dict) -> None:
     if not (directory / "evals").is_dir():
         return
     policies = {row["policy_id"]: row for row in read(directory / "policies.json")}
     customers = {row["customer_id"]: row for row in read(directory / "customers.json")}
-    plans = {row["plan"]: row for row in read(directory / "plans.json")["plans"]}
     for dataset, (claims_path, labels_path) in SETS.items():
         sources = []
         for row in read(directory / claims_path):

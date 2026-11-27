@@ -24,7 +24,10 @@ class PayoutRequest(BaseModel):
 def calculate_payout(claim_id: str, request: PayoutRequest) -> Payout:
     """Calculate the payout for eligible lines under the claim's policy."""
     with store.database() as db:
-        policy = store.detail(db, claim_id)["policy"]
+        policy = {
+            **store.detail(db, claim_id)["policy"],
+            "payout_rules": store.setting(db, "plan_rules"),
+        }
         limit = store.setting(db, "limit_cents") / 100
     return work_out_payout(
         policy, request.benefit, request.lines, request.paid_by_others, limit

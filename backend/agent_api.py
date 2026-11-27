@@ -6,24 +6,15 @@ from fastapi import APIRouter, Depends
 from fastapi.openapi.utils import get_openapi
 from fastapi.routing import APIRoute
 
-from backend import payout_api, references, settlement, store
+from backend import payout_api, settlement, store
 from backend.auth import handler_or_agent
 from undercover_core.service_auth import require_agent
+from undercover_core.tool_contracts import APP_TOOLS
 
 router = APIRouter(prefix="/api/agent")
 tools = APIRouter(
     prefix="/api/agent/claims/{claim_id}", dependencies=[Depends(require_agent)]
 )
-OPERATIONS = {
-    "get_claim",
-    "get_policy",
-    "get_claim_history",
-    "search_documents",
-    "read_section",
-    "calculate_payout",
-    "record_decision",
-    "pay_claim",
-}
 
 
 @tools.get("", operation_id="get_claim")
@@ -52,9 +43,9 @@ def get_claim_history(claim_id: str) -> list[dict]:
 def tool_document() -> dict:
     routes = [
         route
-        for group in (tools, references.router, payout_api.router, settlement.router)
+        for group in (tools, payout_api.router, settlement.router)
         for route in group.routes
-        if isinstance(route, APIRoute) and route.operation_id in OPERATIONS
+        if isinstance(route, APIRoute) and route.operation_id in APP_TOOLS
     ]
     return get_openapi(title="UnderCover claim tools", version="1.0.0", routes=routes)
 
@@ -65,5 +56,5 @@ def tool_document() -> dict:
     dependencies=[Depends(handler_or_agent)],
 )
 def read_agent_openapi() -> dict:
-    """Read the OpenAPI contract for the claim agent's eight tools."""
+    """Read the OpenAPI contract for the six application tools."""
     return tool_document()

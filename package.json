@@ -7,15 +7,16 @@
   },
   "scripts": {
     "prepare": "lefthook install && playwright install chromium",
-    "dev": "concurrently -k -n backend,agent,dashboard npm:dev:backend npm:dev:agent npm:dev:dashboard",
+    "dev": "concurrently -k -n backend,agent,context,dashboard npm:dev:backend npm:dev:agent npm:dev:context npm:dev:dashboard",
     "dev:backend": "uv run -m uvicorn backend.main:app --env-file .env",
     "dev:agent": "uv run -m uvicorn agent.service:app --port 8002 --env-file .env",
+    "dev:context": "uv run -m context",
     "seed": "uv run -m backend.reset",
     "dev:dashboard": "vite dashboard",
     "build": "vite build dashboard",
     "format": "uv run ruff format && prettier --write -u dashboard e2e *.config.*",
     "check": "npm run check:python && npm run check:ts && npm run check:services && npm run e2e",
-    "check:services": "uv run --locked --isolated --only-group server python -c \"import sys; import backend.main; assert 'agent' not in sys.modules\" && uv run --locked --isolated --only-group agent-service python -c \"import sys; import agent.service; assert 'backend' not in sys.modules\"",
+    "check:services": "uv run --locked --isolated --only-group server python -c \"import sys; import backend.main; assert 'agent' not in sys.modules\" && uv run --locked --isolated --only-group agent-service python -c \"import sys; import agent.service; assert 'backend' not in sys.modules\" && uv run --locked --isolated --only-group context python -c \"import context.server\" && uv run --locked --isolated --only-group gateway python -c \"import gateway.server\"",
     "check:python": "uv run ruff format --check && uv run ruff check && pyright && uv run pytest -q",
     "check:ts": "prettier --check -u dashboard e2e *.config.* && eslint dashboard e2e *.config.* && tsc && vitest run --root dashboard --coverage",
     "e2e": "playwright test"

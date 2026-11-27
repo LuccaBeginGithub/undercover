@@ -19,6 +19,7 @@ RUN uv sync --locked --only-group server --no-install-project
 COPY backend ./backend
 COPY undercover_core ./undercover_core
 COPY data ./data
+COPY context/plans.yaml context/policy_wording.md context/claims_manual.md ./context/
 COPY --from=dashboard /app/dashboard/dist ./dashboard/dist
 USER 65532:65532
 CMD ["uv", "run", "--no-sync", "-m", "uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]
@@ -29,3 +30,17 @@ COPY agent ./agent
 COPY undercover_core ./undercover_core
 USER 65532:65532
 CMD ["uv", "run", "--no-sync", "-m", "uvicorn", "agent.service:app", "--host", "0.0.0.0", "--port", "8002"]
+
+FROM python-base AS context
+RUN uv sync --locked --only-group context --no-install-project
+COPY context ./context
+COPY undercover_core ./undercover_core
+USER 65532:65532
+CMD ["uv", "run", "--no-sync", "-m", "uvicorn", "context.server:app", "--host", "0.0.0.0", "--port", "8006"]
+
+FROM python-base AS gateway
+RUN uv sync --locked --only-group gateway --no-install-project
+COPY gateway ./gateway
+COPY undercover_core ./undercover_core
+USER 65532:65532
+CMD ["uv", "run", "--no-sync", "-m", "uvicorn", "gateway.server:app", "--host", "0.0.0.0", "--port", "8007"]

@@ -50,14 +50,52 @@ services:
     environment:
       <<: [*database, *agent-key, *model]
       UNDERCOVER_API_URL: http://backend:8000
+      UNDERCOVER_GATEWAY_URL: http://gateway:8007/mcp
+      UNDERCOVER_GATEWAY_KEY: ${UNDERCOVER_GATEWAY_KEY:?Set the gateway claim credential}
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
       LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-}
     depends_on:
       backend:
         condition: service_healthy
+      gateway:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", ".venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+
+  context:
+    build:
+      context: .
+      target: context
+    environment:
+      UNDERCOVER_CONTEXT_KEY: ${UNDERCOVER_CONTEXT_KEY:?Set the context service credential}
+    healthcheck:
+      test: ["CMD", ".venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8006/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+
+  gateway:
+    build:
+      context: .
+      target: gateway
+    environment:
+      <<: *agent-key
+      UNDERCOVER_API_URL: http://backend:8000
+      UNDERCOVER_CONTEXT: http://context:8006/mcp
+      UNDERCOVER_CONTEXT_KEY: ${UNDERCOVER_CONTEXT_KEY:?Set the context service credential}
+      UNDERCOVER_GATEWAY_KEY: ${UNDERCOVER_GATEWAY_KEY:?Set the gateway claim credential}
+      UNDERCOVER_GATEWAY_CONTEXT_KEY: ${UNDERCOVER_GATEWAY_CONTEXT_KEY:?Set the gateway context-only credential}
+    depends_on:
+      backend:
+        condition: service_healthy
+      context:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", ".venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8007/health', timeout=3)"]
       interval: 5s
       timeout: 4s
       retries: 10

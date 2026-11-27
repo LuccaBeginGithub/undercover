@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, Table, func, select
 
-from backend import schema, store
+from backend import references, schema, store
 from undercover_core.model_choice import DEFAULT_MODEL, free_model, select_model
 
 FILES = Path(__file__).resolve().parent
@@ -99,10 +99,14 @@ def current(db: Connection) -> dict:
     return version(db, schema.config_versions, store.setting(db, "current_config"))
 
 
-def for_run(db: Connection, run_id: str) -> dict:
+def for_run(db: Connection, run_id: str | None) -> dict:
     table = schema.run_versions
     number = db.scalar(select(table.c.version).where(table.c.run_id == run_id))
-    return version(db, schema.config_versions, number) if number else current(db)
+    record = version(db, schema.config_versions, number) if number else current(db)
+    return {
+        **record,
+        "instructions": references.with_documents(db, record["instructions"]),
+    }
 
 
 def diff(before: str, after: str) -> str:

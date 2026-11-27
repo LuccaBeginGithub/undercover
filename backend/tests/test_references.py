@@ -1,6 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from backend import references, store
 from backend.main import app
 
 
@@ -14,17 +15,17 @@ from backend.main import app
 )
 def test_manual_section(tmp_path, monkeypatch, section, title, passage):
     monkeypatch.setenv("UNDERCOVER_DB", str(tmp_path / "references.db"))
-    with TestClient(app) as client:
-        index = client.get("/api/reference-sections").json()
-        assert {item["version"] for item in index} == {"2026.1", "2026.2"}
-        assert all("text" not in item for item in index)
-        response = client.get(f"/api/reference-sections/manual/{section}")
-        assert response.status_code == 200
-        result = response.json()
+    with TestClient(app) as client, store.database() as db:
+        manual = references.get(db, "manual")
+        assert references.get(db, "wording")["version"] == "2026.1"
+        result = next(
+            r for r in references.sections(db, "manual") if r["number"] == section
+        )
         assert result["number"] == section
         assert result["version"] == "2026.2"
         assert result["title"] == title
         assert passage in result["text"]
         assert "## " not in result["text"]
-        assert client.get("/api/reference-sections/manual/50").status_code == 404
-        assert client.get("/api/reference-sections/evals/1").status_code == 404
+        assert (
+            client.get("/api/instructions").json().endswith(manual["content"].strip())
+        )
