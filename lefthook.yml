@@ -5,7 +5,7 @@ pre-commit:
   parallel: true
   jobs:
     - name: python
-      glob: "{backend,agent,undercover_core}/**/*.py"
+      glob: "{backend,agent,gateway,undercover_core}/**/*.py"
       group:
         piped: true
         jobs:

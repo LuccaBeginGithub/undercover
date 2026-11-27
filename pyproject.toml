@@ -57,13 +57,20 @@ agent-service = [
     "langfuse>=4.16.0",
     "langgraph-checkpoint-postgres>=3.1.2",
     "langgraph-checkpoint-sqlite>=3",
+    "mcp>=1.30,<2",
     "psycopg[binary]>=3.3.6",
     "python-dotenv>=1.2.3",
     "uvicorn>=0.54.0",
 ]
+gateway = [
+    "fastapi>=0.141.1",
+    "httpx>=0.28.1",
+    "mcp>=1.30,<2",
+    "uvicorn>=0.54.0",
+]
 
 [tool.ruff]
-include = ["backend/**/*.py", "agent/**/*.py", "undercover_core/**/*.py"]
+include = ["backend/**/*.py", "agent/**/*.py", "gateway/**/*.py", "undercover_core/**/*.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "SIM", "UP", "PL", "S", "PT", "FAST", "C90", "PLR1702"]
@@ -77,19 +84,19 @@ max-complexity = 10
 "*/tests/*" = ["S101", "PLR2004"]
 
 [tool.pytest.ini_options]
-testpaths = ["backend", "agent"]
+testpaths = ["backend", "agent", "gateway"]
 pythonpath = ["."]
 addopts = "--import-mode=importlib --cov --cov-report=term-missing"
 
 [tool.coverage.run]
-source = ["backend", "agent", "undercover_core"]
+source = ["backend", "agent", "gateway", "undercover_core"]
 omit = ["*/tests/*"]
 
 [tool.coverage.report]
 fail_under = 80
 
 [tool.pyright]
-include = ["backend", "agent", "undercover_core"]
+include = ["backend", "agent", "gateway", "undercover_core"]
 venvPath = "."
 venv = ".venv"
 pythonVersion = "3.12"

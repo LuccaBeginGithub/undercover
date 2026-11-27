@@ -1,15 +1,15 @@
 """Evidence, calculation and decision drafting tools for one claim."""
 
 from collections.abc import Callable
-from http import HTTPStatus
 from typing import Annotated, Literal, TypedDict
 
-import httpx
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import InjectedToolCallId, tool
 from langgraph.types import Command
 
+from agent.tool_routes import ClaimRoute
 from undercover_core.contracts import Benefit, Line
+from undercover_core.mcp_client import ToolRefusal
 
 
 class DecisionBasis(TypedDict):
@@ -17,25 +17,25 @@ class DecisionBasis(TypedDict):
     calculation: str
 
 
-def payout_tool(client: httpx.Client, path: str, on_step: Callable[[str], None]):
+def payout_tool(route: ClaimRoute, on_step: Callable[[str], None]):
     @tool
     def calculate_payout(
         benefit: Benefit, lines: list[Line], paid_by_others: float
     ) -> dict:
         """Calculate an approved claim using eligible lines and recoveries in USD."""
-        response = client.post(
-            f"{path}/calculate-payout",
-            json={
-                "benefit": benefit,
-                "lines": [line.model_dump() for line in lines],
-                "paid_by_others": paid_by_others,
-            },
-        )
-        if response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY:
-            return {"error": response.json()["detail"]}
-        response.raise_for_status()
+        try:
+            result = route.app(
+                "calculate_payout",
+                {
+                    "benefit": benefit,
+                    "lines": [line.model_dump() for line in lines],
+                    "paid_by_others": paid_by_others,
+                },
+            )
+        except ToolRefusal as error:
+            return {"error": error.reason, "source": error.source}
         on_step("Calculated payout using the policy limits.")
-        return response.json()
+        return result
 
     return calculate_payout
 
@@ -70,24 +70,26 @@ def record_decision(
     )
 
 
-def claim_tools(client: httpx.Client, claim_id: str, on_step: Callable[[str], None]):
-    path = f"/api/claims/{claim_id}"
-
+def claim_tools(route: ClaimRoute, on_step: Callable[[str], None]):
     @tool
     def read_claim() -> dict:
         """Read the assigned claim, documents, customer history, policy and plan."""
-        claim = claim_evidence(client, claim_id)
+        try:
+            claim = route.app("get_claim", {})
+        except ToolRefusal as error:
+            return {"error": error.reason, "source": error.source}
         policy_id = claim["policy"]["policy_id"]
         plan_name = claim["plan"]["name"]
         on_step(f"Read policy {policy_id} ({plan_name}), documents and history.")
         return claim
 
     @tool
-    def list_reference_sections() -> list[dict]:
+    def list_reference_sections():
         """List the titles and numbers of policy wording and manual sections."""
-        response = client.get("/api/reference-sections")
-        response.raise_for_status()
-        return response.json()
+        try:
+            return route.context("search_documents", {"query": ""})
+        except ToolRefusal as error:
+            return {"error": error.reason, "source": error.source}
 
     @tool
     def read_sections(
@@ -97,12 +99,15 @@ def claim_tools(client: httpx.Client, claim_id: str, on_step: Callable[[str], No
         results = []
         label = "policy wording" if document == "wording" else "claims manual"
         for number in dict.fromkeys(numbers):
-            response = client.get(f"/api/reference-sections/{document}/{number}")
-            if response.status_code == HTTPStatus.NOT_FOUND:
-                results.append({"number": number, "error": response.json()["detail"]})
+            try:
+                section = route.context(
+                    "read_section", {"document": document, "number": number}
+                )
+            except ToolRefusal as error:
+                results.append(
+                    {"number": number, "error": error.reason, "source": error.source}
+                )
                 continue
-            response.raise_for_status()
-            section = response.json()
             on_step(
                 f"Read {label} {section['version']}, section {number}: "
                 f"{section['title']}."
@@ -114,12 +119,6 @@ def claim_tools(client: httpx.Client, claim_id: str, on_step: Callable[[str], No
         read_claim,
         list_reference_sections,
         read_sections,
-        payout_tool(client, path, on_step),
+        payout_tool(route, on_step),
         record_decision,
     ]
-
-
-def claim_evidence(client: httpx.Client, claim_id: str) -> dict:
-    response = client.get(f"/api/agent/claims/{claim_id}")
-    response.raise_for_status()
-    return response.json()

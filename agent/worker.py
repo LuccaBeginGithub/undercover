@@ -13,6 +13,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from agent import dispatcher, improver, main
 from agent.improver_client import ImproverClient
+from undercover_core.activity import ToolEvent
 from undercover_core.contracts import RunStart
 
 logger = logging.getLogger(__name__)
@@ -256,6 +257,12 @@ class Worker:
                 f"{path}/activity", json={"message": message}
             ).raise_for_status()
 
+        def tool_activity(event: ToolEvent) -> None:
+            client.post(
+                f"{path}/tool-activity",
+                json=event.model_dump(mode="json"),
+            ).raise_for_status()
+
         failed = False
         try:
             main.run(
@@ -269,6 +276,7 @@ class Worker:
                     work_id,
                     ticket.get("configuration"),
                     ticket.get("round_id"),
+                    tool_activity,
                 ),
             )
         except dispatcher.TRANSIENT_ERRORS:

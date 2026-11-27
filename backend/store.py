@@ -16,6 +16,7 @@ from sqlalchemy.engine import RowMapping, make_url
 from sqlalchemy.pool import NullPool
 
 from backend import configuration, evaluations, schema
+from undercover_core.activity import ToolEvent
 from undercover_core.database import POSTGRES_CONNECT_ARGS, sqlite_path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -195,6 +196,10 @@ def initialize(directory: Path = DATA, *, reset: bool = False) -> None:
             db.exec_driver_sql(
                 "ALTER TABLE decisions ADD COLUMN approval_limit_cents BIGINT"
             )
+        if all(column["name"] != "hold_reason" for column in decision_columns):
+            db.exec_driver_sql("ALTER TABLE decisions ADD COLUMN hold_reason TEXT")
+        if all(c["name"] != "detail" for c in inspect(db).get_columns("activity")):
+            db.exec_driver_sql("ALTER TABLE activity ADD COLUMN detail TEXT")
         if reset:
             clear_pilot_data(db)
         if db.execute(select(schema.settings.c.key).limit(1)).first() is None:
@@ -235,6 +240,7 @@ def detail_row(db: Connection, claim_id: str):
             text("""
             SELECT c.evidence, c.status, e.claim_id IS NOT NULL AS evaluation_copy,
                 d.outcome, d.cents AS decision_cents, d.reason, d.approval_limit_cents,
+                d.hold_reason,
                 d.section, r.manual_version, r.manual_sections, r.calculation,
                 r.decided_at, r.decided_by, p.cents AS paid_cents, p.paid_at,
                 p.handler_id AS payment_handler, s.handler_id AS signing_handler,
@@ -264,6 +270,8 @@ def decision_detail(row: RowMapping) -> dict | None:
         return None
     decision = {key: row[key] for key in ("outcome", "reason", "section")}
     decision["payout"] = row["decision_cents"] / 100
+    if row["hold_reason"]:
+        decision["hold_reason"] = row["hold_reason"]
     if row["manual_version"] is not None:
         decision.update(
             {
@@ -335,7 +343,13 @@ def queue_entry(row: dict) -> dict:
     return row
 
 
-def event(db: Connection, claim_id: str, message: str):
+def event(db: Connection, claim_id: str, message: str, detail: ToolEvent | None = None):
     db.execute(
-        schema.activity.insert().inline().values(claim_id=claim_id, message=message)
+        schema.activity.insert()
+        .inline()
+        .values(
+            claim_id=claim_id,
+            message=message,
+            detail=detail.model_dump_json() if detail else None,
+        )
     )

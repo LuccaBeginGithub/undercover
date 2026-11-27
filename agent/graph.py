@@ -1,11 +1,9 @@
 """Checkpointed nodes for one claim review."""
 
-import json
 from collections.abc import Callable
 from http import HTTPStatus
 from typing import Annotated, NotRequired, TypedDict
 
-import httpx
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
@@ -17,8 +15,10 @@ from langgraph.prebuilt import ToolNode
 from langgraph.types import Command, StateSnapshot, interrupt
 
 from agent import screening
-from agent.tools import claim_evidence, claim_tools
+from agent.tool_routes import ClaimRoute
+from agent.tools import claim_tools
 from agent.usage import reported_usage
+from undercover_core.mcp_client import ToolRefusal
 
 
 class ModelBudgetExceeded(RuntimeError):
@@ -83,18 +83,17 @@ def settlement_fields(claim: dict) -> dict:
 class ClaimReview:
     def __init__(
         self,
-        client: httpx.Client,
-        claim_id: str,
+        route: ClaimRoute,
         llm: BaseChatModel,
         report: Callable[[str], None],
         checker: Callable[[], screening.Check],
     ):
-        self.client = client
-        self.claim_id = claim_id
-        self.path = f"/api/claims/{claim_id}"
+        self.route = route
+        self.client = route.client
+        self.claim_id = route.claim_id
         self.report = report
         self.checker = checker
-        self.tools = claim_tools(client, claim_id, report)
+        self.tools = claim_tools(route, report)
         self.model = llm.bind_tools(self.tools, parallel_tool_calls=False)
         self.requested_model = getattr(llm, "model_name", None) or llm.get_name()
 
@@ -192,31 +191,30 @@ class ClaimReview:
         return {"messages": [reply]}
 
     def record(self, state: ClaimState) -> dict:
-        response = self.client.post(
-            f"{self.path}/decision/with-references", json=state["draft"]
-        )
-        if response.status_code in {
-            HTTPStatus.CONFLICT,
-            HTTPStatus.UNPROCESSABLE_ENTITY,
-        }:
-            self.report("The backend refused the submitted decision.")
-            detail = json.dumps(response.json()["detail"])
+        try:
+            record = self.route.app("record_decision", state.get("draft") or {})
+        except ToolRefusal as error:
             return {
                 "draft": None,
-                "messages": [HumanMessage(content=f"Decision refused: {detail}")],
+                "messages": [HumanMessage(content=f"Decision refused: {error.reason}")],
             }
-        response.raise_for_status()
-        return {"recorded": settlement_fields(response.json()), "draft": None}
+        return {"recorded": settlement_fields(record), "draft": None}
 
     def pay(self, state: ClaimState) -> dict:
         payout = state["recorded"]["decision"]["payout"]
-        response = self.client.post(f"{self.path}/payment", json={"amount": payout})
-        if response.status_code == HTTPStatus.FORBIDDEN:
-            response = self.client.post(
-                f"/api/agent/claims/{self.claim_id}/payment-hold"
-            )
-        response.raise_for_status()
-        return {"recorded": settlement_fields(response.json())}
+        try:
+            result = self.route.app("pay_claim", {"amount": payout})
+        except ToolRefusal as error:
+            hold = {
+                ("backend", "403"): "payment-hold",
+                ("gateway", "payment_limit"): "gateway-hold",
+            }.get((error.source, error.code))
+            if not hold:
+                raise
+            response = self.client.post(f"/api/agent/claims/{self.claim_id}/{hold}")
+            response.raise_for_status()
+            result = response.json()
+        return {"recorded": settlement_fields(result)}
 
     def compile(self, saver: BaseCheckpointSaver):
         builder = StateGraph(ClaimState)
@@ -242,7 +240,7 @@ class ClaimReview:
         return builder.compile(checkpointer=saver)
 
     def read_claim(self) -> dict:
-        return claim_evidence(self.client, self.claim_id)
+        return self.route.direct("get_claim", {})
 
     def initial_state(self, claim: dict, config: RunnableConfig) -> ClaimState:
         initial = ClaimState(

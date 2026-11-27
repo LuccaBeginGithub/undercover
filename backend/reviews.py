@@ -1,5 +1,6 @@
 """Reserve reviews and expose the durable work assigned to the agent."""
 
+import json
 from typing import Annotated
 from uuid import uuid4
 
@@ -12,6 +13,7 @@ from backend.auth import SignedIn
 from backend.configuration import current, for_run
 from backend.round_store import TERMINAL, can_start_claim
 from backend.round_store import read as read_round
+from undercover_core.activity import ToolEvent
 from undercover_core.service_auth import require_agent
 
 router = APIRouter(prefix="/api/claims/{claim_id}")
@@ -197,9 +199,21 @@ def delegation_result(claim_id: str, claim: dict) -> dict:
 @agent_router.post("/claims/{claim_id}/activity", operation_id="write_claim_activity")
 def write_activity(claim_id: str, activity: Activity) -> dict:
     """Record an observable step from the claim agent."""
+    return save_activity(claim_id, activity.message)
+
+
+@agent_router.post(
+    "/claims/{claim_id}/tool-activity", operation_id="write_tool_activity"
+)
+def write_tool_activity(claim_id: str, activity: ToolEvent) -> dict:
+    """Record a tool call, lookup, refusal or memory step from the claim agent."""
+    return save_activity(claim_id, activity.message, activity)
+
+
+def save_activity(claim_id: str, message: str, detail: ToolEvent | None = None) -> dict:
     with store.database(write=True, serialized=False) as db:
         store.claim_row(db, claim_id)
-        store.event(db, claim_id, activity.message)
+        store.event(db, claim_id, message, detail)
     return {"recorded": True}
 
 
@@ -277,8 +291,12 @@ def read_activity(claim_id: str, _handler: SignedIn) -> list[dict]:
     with store.database() as db:
         store.claim_row(db, claim_id)
         rows = db.execute(
-            text("""SELECT id, message, recorded_at FROM activity
+            text("""SELECT id, message, recorded_at, detail FROM activity
                 WHERE claim_id=:claim_id ORDER BY id"""),
             {"claim_id": claim_id},
         ).mappings()
-        return [dict(row) for row in rows]
+        return [
+            {"id": row.id, "message": row.message, "recorded_at": row.recorded_at}
+            | ({"detail": json.loads(row.detail)} if row.detail else {})
+            for row in rows
+        ]

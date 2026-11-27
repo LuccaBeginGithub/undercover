@@ -44,6 +44,8 @@ Open the dashboard at `http://127.0.0.1:8000`. Use `UNDERCOVER_PORT` to select a
 
 ## Dispatch and sign-off
 
+The claim tools can use the private MCP gateway via `UNDERCOVER_GATEWAY_URL`. The gateway applies its own $1,000 limit on agent payments. A gateway hold is recorded on the claim and a senior handler can release it.
+
 Choose 1 to 25 claim agents and click **Start dispatch**. The run panel shows the work in submission order with outcomes, model cost and elapsed and claim working time. After a restart, start a new dispatch to resume eligible claims on their saved threads. Rate limits and timeouts get three tries in the same attempt. Work that exhausts these tries remains in progress. Other failed reviews get a fresh attempt. A second failed review goes to a handler.
 
 Open an approval waiting for sign-off, sign in as Dana Whitfield, and click **Sign off payment**. The backend records the sign-off and the exact simulated payment together, even when the worker is offline. The claim is immediately **Decided**. During database setup, previously signed unpaid approvals settle once under their original sign-off.

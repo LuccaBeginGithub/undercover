@@ -243,6 +243,30 @@ def hold_payment(claim_id: str) -> dict:
         return store.detail(db, claim_id)
 
 
+@internal.post("/gateway-hold", operation_id="hold_payment_refused_by_gateway")
+def hold_gateway_payment(claim_id: str) -> dict:
+    """Hold an approved unpaid claim whose payment was refused by the gateway."""
+    with store.database(write=True, claim_id=claim_id) as db:
+        row = store.detail_row(db, claim_id)
+        if row["outcome"] != "approve" or row["paid_cents"] is not None:
+            raise HTTPException(409, "Only an unpaid approval can be held.")
+        if row["status"] == "in_progress":
+            db.execute(
+                schema.decisions.update()
+                .where(schema.decisions.c.claim_id == claim_id)
+                .values(hold_reason="The gateway refused this payment.")
+            )
+            set_status(db, claim_id, "waiting_for_sign_off")
+            store.event(
+                db, claim_id, "The gateway refused payment. Sign-off is needed."
+            )
+        elif not row["hold_reason"]:
+            raise HTTPException(
+                409, "Only an in-progress approval can be held by the gateway."
+            )
+        return store.detail(db, claim_id)
+
+
 def save_signoff(claim_id: str, handler_id: str) -> dict:
     with store.database(write=True, claim_id=claim_id) as db:
         row = store.detail_row(db, claim_id)

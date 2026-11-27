@@ -12,7 +12,9 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from pydantic import SecretStr
 
 from agent import checkpoints, graph, screening
+from agent.tool_routes import ClaimRoute, ignore_event
 from agent.tracing import claim_config
+from undercover_core.activity import ToolEvent
 from undercover_core.model_choice import DEFAULT_MODEL, select_model
 from undercover_core.service_auth import attach_agent_key
 
@@ -29,6 +31,7 @@ class SavedReview:
     work_id: str | None = None
     configuration: dict | None = None
     round_id: str | None = None
+    on_event: Callable[[ToolEvent], None] = ignore_event
 
 
 def backend() -> httpx.Client:
@@ -110,8 +113,7 @@ def run(
     """Start or resume the saved graph for one claim attempt."""
     with backend() as client:
         review = graph.ClaimReview(
-            client,
-            claim_id,
+            ClaimRoute(client, claim_id, saved.on_event if saved else ignore_event),
             llm or claim_model(saved),
             on_step,
             screening_model,

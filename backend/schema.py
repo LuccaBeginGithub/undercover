@@ -35,6 +35,7 @@ decisions = Table(
     Column("reason", Text, nullable=False),
     Column("section", Text, nullable=False),
     Column("approval_limit_cents", BigInteger),
+    Column("hold_reason", Text),
 )
 payments = Table(
     "payments",
@@ -85,6 +86,7 @@ activity = Table(
     Column("id", Integer, primary_key=True),
     Column("claim_id", Text, ForeignKey("claims.id")),
     Column("message", Text, nullable=False),
+    Column("detail", Text),
     Column("recorded_at", Text, server_default=timestamp),
 )
 
