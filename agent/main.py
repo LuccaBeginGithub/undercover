@@ -143,6 +143,6 @@ def run(
             metadata["langfuse_tags"] = [saved.run_id, saved.round_id]
         if saved is not None:
             config.setdefault("configurable", {})["work_id"] = saved.work_id
-            return review.run(saved.saver, config, signoff=saved.signoff)
+            return review.run(saved.saver, config)
         with checkpoints.open_saver() as checkpoint:
             return review.run(checkpoint, config)

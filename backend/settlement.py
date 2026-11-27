@@ -4,11 +4,11 @@ import json
 from decimal import Decimal
 from typing import Annotated, Literal, Self
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import Connection, select
 
-from backend import calculations, references, schema, store
+from backend import agent_client, calculations, references, schema, store
 from backend.auth import Senior
 from undercover_core.service_auth import require_agent
 
@@ -348,6 +348,8 @@ def settle_legacy_signoffs() -> None:
 
 
 @router.post("/sign-off", operation_id="sign_off")
-def sign_off(claim_id: str, handler: Senior) -> dict:
+def sign_off(claim_id: str, handler: Senior, tasks: BackgroundTasks) -> dict:
     """Record a senior handler's sign-off and pay the approved amount once."""
-    return save_signoff(claim_id, handler.handler_id)
+    result = save_signoff(claim_id, handler.handler_id)
+    tasks.add_task(agent_client.notify, f"/claims/{claim_id}/handler-resume")
+    return result

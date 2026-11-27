@@ -54,6 +54,8 @@ Choose 1 to 25 claim agents and click **Start dispatch**. The run panel shows th
 
 Open an approval waiting for sign-off, sign in as Dana Whitfield, and click **Sign off payment**. The backend records the sign-off and the exact simulated payment together, even when the worker is offline. The claim is immediately **Decided**. During database setup, previously signed unpaid approvals settle once under their original sign-off.
 
+Queue approvals waiting for sign-off pause their claim checkpoint. Sign-off wakes the worker after payment commits. Evaluation copies finish without pausing. When the worker never receives the sign-off notification, the payment remains visible and the claim may be absent from customer memory.
+
 Use `uv run -m agent CLM-1001` to start or resume one named claim with the services running.
 
 ## Scoreboard

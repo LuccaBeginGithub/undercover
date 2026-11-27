@@ -91,7 +91,8 @@ def acquire_claim(claim_id: str, request: WorkRequest) -> dict | None:
 
 def acquire(db: Connection, claim_id: str, run_id: str | None) -> dict | None:
     record = store.detail(db, claim_id)
-    if record["status"] not in {"waiting", "in_progress"}:
+    paid = run_id is None and paid_answer(record)
+    if not paid and record["status"] not in {"waiting", "in_progress"}:
         return None
     if not eligible(db, claim_id, run_id) or (
         run_id and not can_start_claim(db, run_id)
@@ -101,6 +102,8 @@ def acquire(db: Connection, claim_id: str, run_id: str | None) -> dict | None:
         select(schema.reviews.c.thread_id).where(schema.reviews.c.claim_id == claim_id)
     )
     if thread is None:
+        if paid:
+            return None
         thread = begin(db, claim_id)
     return {
         "thread_id": thread,
@@ -116,6 +119,27 @@ def acquire(db: Connection, claim_id: str, run_id: str | None) -> dict | None:
         else None,
         "work_id": metrics.start(db, claim_id, thread, run_id),
     }
+
+
+def paid_answer(record: dict) -> bool:
+    return bool(record["signoff"] and record["payment"])
+
+
+@agent_router.get("/claims/{claim_id}/resume", operation_id="read_claim_resume")
+def read_resume(claim_id: str) -> dict:
+    """Read a paid handler answer and its saved review thread."""
+    with store.database() as db:
+        record = store.detail(db, claim_id)
+        thread = db.scalar(
+            select(schema.reviews.c.thread_id).where(
+                schema.reviews.c.claim_id == claim_id
+            )
+        )
+    if not thread or not paid_answer(record):
+        raise HTTPException(
+            409, "This claim has no saved review with a handler answer."
+        )
+    return {"thread_id": thread}
 
 
 def eligible(db: Connection, claim_id: str, run_id: str | None) -> bool:

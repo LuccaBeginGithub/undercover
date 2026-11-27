@@ -1,4 +1,5 @@
 import sqlite3
+from threading import Event
 
 import httpx
 import pytest
@@ -7,9 +8,9 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 
-from agent import graph, main
+from agent import graph, main, service
 from agent.checkpoints import open_saver
-from backend import agent_client, reviews, store
+from backend import agent_client, reviews, schema, store
 from backend.main import app
 from backend.tests.claim_fixture import CalculatingModel, stage_payout
 
@@ -70,6 +71,10 @@ def test_signoff_pays_during_agent_downtime(client, connected_agent, monkeypatch
         thread_id = client.post(CLAIM + "/run").json()["thread_id"]
     assert client.get(CLAIM).json()["status"] == "waiting_for_sign_off"
     assert call_count(thread_id) == 2
+    with open_saver() as saver:
+        saved = saver.get_tuple({"configurable": {"thread_id": thread_id}})
+        assert saved
+        assert any(write[1] == "__interrupt__" for write in saved.pending_writes or [])
 
     def unavailable(*_args, **_kwargs):
         raise httpx.ConnectError("service offline")
@@ -89,6 +94,56 @@ def test_signoff_pays_during_agent_downtime(client, connected_agent, monkeypatch
         )
         == 1
     )
+
+
+def test_paid_review_resumes_after_worker_restart(client, connected_agent, monkeypatch):
+    monkeypatch.setattr(
+        main, "model", lambda: ScriptedModel(messages=iter([approval(1100)]))
+    )
+    with connected_agent(client):
+        thread = client.post(CLAIM + "/run").json()["thread_id"]
+    remembered = []
+
+    class Memory:
+        def remember(self, claim):
+            remembered.append(claim["payment"])
+            return True
+
+    with connected_agent(client) as worker:
+        service.app.state.worker.memory = Memory()
+        assert worker.post("/claims/CLM-1001/handler-resume").status_code == 409
+        assert client.post(CLAIM + "/sign-off").json()["payment"]["amount"] == 1100
+    assert remembered[0]["handler_id"] == "HND-01"
+    assert call_count(thread) == 2
+    with store.database() as db:
+        assert (
+            db.scalar(
+                schema.reviews.select().where(schema.reviews.c.claim_id == "CLM-1001")
+            )
+            is None
+        )
+
+
+def test_signoff_during_checkpoint_save(client, connected_agent, monkeypatch):
+    pause = graph.wait_for_signoff
+    paid = Event()
+
+    def sign_before_interrupt(state):
+        if client.get(CLAIM).json()["status"] == "waiting_for_sign_off":
+            client.post(CLAIM + "/sign-off").raise_for_status()
+            paid.set()
+        return pause(state)
+
+    monkeypatch.setattr(graph, "wait_for_signoff", sign_before_interrupt)
+    monkeypatch.setattr(
+        main, "model", lambda: ScriptedModel(messages=iter([approval(1100)]))
+    )
+    with connected_agent(client):
+        client.post(CLAIM + "/run").raise_for_status()
+        assert paid.wait(5)
+    assert client.get(CLAIM).json()["payment"]["amount"] == 1100
+    steps = client.get(CLAIM + "/activity").json()
+    assert [step["message"] for step in steps].count("Review finished.") == 1
 
 
 class Stopped(BaseException):
@@ -281,7 +336,7 @@ def test_resume_legacy_approval_never_calls_agent_payment(client, monkeypatch):
             saved=main.SavedReview(saver, paid["signoff"]),
         )
     assert result == "Original review"
-    assert requests == []
+    assert requests == ["/api/agent/claims/CLM-1001"]
     assert paid["payment"]["amount"] == 1100
 
 

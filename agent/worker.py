@@ -214,15 +214,23 @@ class Worker:
             self.scheduled.add(claim_id)
             self.claim_workers.submit(self.run_standalone, claim_id)
 
-    def run_standalone(self, claim_id: str) -> None:
+    def resume_claim(self, claim_id: str) -> None:
+        with main.backend() as client:
+            response = client.get(f"/api/agent/claims/{claim_id}/resume")
+            if response.is_error:
+                raise HTTPException(response.status_code, response.json()["detail"])
+        self.claim_workers.submit(self.run_standalone, claim_id, handler_resume=True)
+
+    def run_standalone(self, claim_id: str, *, handler_resume: bool = False) -> None:
         try:
             with self.claim_lock(claim_id):
                 self.run_claim(claim_id, None)
         except Exception:
             logger.exception("Claim %s remains available for recovery.", claim_id)
         finally:
-            with self.lock:
-                self.scheduled.remove(claim_id)
+            if not handler_resume:
+                with self.lock:
+                    self.scheduled.remove(claim_id)
 
     def claim_lock(self, claim_id: str) -> LockType:
         with self.lock:

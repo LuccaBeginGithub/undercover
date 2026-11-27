@@ -38,6 +38,7 @@ class ClaimState(TypedDict):
     recorded: dict
     screening: NotRequired[dict]
     screening_reported: NotRequired[bool]
+    evaluation: NotRequired[bool]
 
 
 def after_model(state: ClaimState) -> str:
@@ -56,7 +57,7 @@ def after_record(state: ClaimState) -> str:
     if not record:
         return "model"
     if record["status"] == "waiting_for_sign_off":
-        return END
+        return END if state.get("evaluation") else "approval"
     if record["decision"]["outcome"] != "approve" or record["payment"]:
         return "remember"
     return "pay"
@@ -70,13 +71,20 @@ def after_screen_result(state: ClaimState) -> str:
     return END if state.get("recorded") else "model"
 
 
-def wait_for_signoff(state: ClaimState) -> None:
-    interrupt(
+def wait_for_signoff(state: ClaimState) -> dict:
+    answer = interrupt(
         {
             "claim_id": state["claim_id"],
             "payout": state["recorded"]["decision"]["payout"],
         }
     )
+    return {"recorded": answer}
+
+
+def after_payment(state: ClaimState) -> str:
+    if state["recorded"]["status"] == "waiting_for_sign_off":
+        return END if state.get("evaluation") else "approval"
+    return "remember"
 
 
 def settlement_fields(claim: dict) -> dict:
@@ -271,11 +279,11 @@ class ClaimReview:
         builder.add_node("model", self.ask_model)
         builder.add_node("tools", ToolNode([*self.tools, *self.legacy_tools]))
         builder.add_node("record", self.record)
-        builder.add_node("approval", wait_for_signoff)  # Saved by earlier versions.
+        builder.add_node("approval", wait_for_signoff)
         builder.add_node("pay", self.pay)
         builder.add_node("remember", self.remember)
         builder.add_conditional_edges(
-            START, after_start, ["screen", "pay", "remember", END]
+            START, after_start, ["screen", "pay", "approval", "remember", END]
         )
         builder.add_edge("screen", "screen_result")
         builder.add_conditional_edges(
@@ -286,10 +294,12 @@ class ClaimReview:
         )
         builder.add_conditional_edges("tools", after_tools, ["record", "model"])
         builder.add_conditional_edges(
-            "record", after_record, ["pay", "model", "remember", END]
+            "record", after_record, ["pay", "model", "approval", "remember", END]
         )
-        builder.add_edge("approval", END)
-        builder.add_edge("pay", "remember")
+        builder.add_edge("approval", "remember")
+        builder.add_conditional_edges(
+            "pay", after_payment, ["approval", "remember", END]
+        )
         builder.add_edge("remember", END)
         return builder.compile(checkpointer=saver)
 
@@ -303,6 +313,7 @@ class ClaimReview:
             draft=None,
             recorded={},
             messages=[HumanMessage(content=f"Review claim {self.claim_id}.")],
+            evaluation=claim["evaluation_copy"],
         )
         if claim["decision"]:
             initial["recorded"] = settlement_fields(claim)
@@ -312,8 +323,6 @@ class ClaimReview:
         self,
         saver: BaseCheckpointSaver,
         config: RunnableConfig,
-        *,
-        signoff: dict | None = None,
     ) -> str:
         graph = self.compile(saver)
         saved = graph.get_state(config)
@@ -321,22 +330,21 @@ class ClaimReview:
             initial = self.initial_state(self.read_claim(), config)
             result = graph.invoke(initial, config, durability="sync")
         elif saved.interrupts:
-            signed = signoff or self.read_claim()["signoff"]
-            result = (
-                graph.invoke(Command(resume=signed), config, durability="sync")
-                if signed
-                else saved.values
-            )
+            result = saved.values
         elif saved.next:
             result = self.resume_running(graph, saved, config)
+        elif saved.values.get("recorded", {}).get("status") == "waiting_for_sign_off":
+            # Context-era checkpoints ended instead of pausing.
+            graph.update_state(config, {}, as_node="record")
+            result = graph.invoke(None, config, durability="sync")
         else:
             result = saved.values
 
-        if result.get("__interrupt__"):
-            signoff = self.read_claim()["signoff"]
-            if signoff:
+        if saved.interrupts or result.get("__interrupt__"):
+            claim = self.read_claim()
+            if claim["signoff"] and claim["payment"]:
                 result = graph.invoke(
-                    Command(resume=signoff), config, durability="sync"
+                    Command(resume=settlement_fields(claim)), config, durability="sync"
                 )
         messages = result.get("messages", [])
         return messages[-1].text if messages else ""

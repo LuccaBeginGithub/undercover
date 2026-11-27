@@ -283,7 +283,7 @@ def test_work_time_excludes_handler_wait(client, connected_agent, monkeypatch):
             db.exec_driver_sql(
                 "SELECT COUNT(*) FROM claim_work_slices WHERE run_id IS NULL"
             ).scalar_one()
-            == 0
+            == 1
         )
 
 

@@ -61,6 +61,15 @@ def wake_claim(claim_id: str, request: Request) -> dict:
     return {"accepted": True}
 
 
+@work.post(
+    "/claims/{claim_id}/handler-resume", operation_id="resume_claim", status_code=202
+)
+def resume_claim(claim_id: str, request: Request) -> dict:
+    """Resume a claim with its saved handler answer."""
+    request.app.state.worker.resume_claim(claim_id)
+    return {"accepted": True}
+
+
 @work.post("/improvement", operation_id="start_improver_service", status_code=202)
 def start_improvement(actor: Actor, request: Request) -> dict:
     """Accept an improvement round when the service is available."""
