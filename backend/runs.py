@@ -1,10 +1,10 @@
 """Run membership, lifecycle and dashboard summaries."""
 
 import json
-from typing import Annotated, Literal
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from sqlalchemy import Connection, case, func, select, text
 
 from backend import (
@@ -18,13 +18,13 @@ from backend import (
     store,
 )
 from backend.auth import SignedIn
+from undercover_core.contracts import Concurrency, RunStart
 from undercover_core.service_auth import require_agent
 
 router = APIRouter(prefix="/api")
 agent_router = APIRouter(
     prefix="/api/agent/runs", dependencies=[Depends(require_agent)]
 )
-Concurrency = Annotated[int, Field(strict=True, ge=1, le=25)]
 
 
 class DispatchStart(BaseModel):
@@ -33,11 +33,6 @@ class DispatchStart(BaseModel):
 
 class EvaluationStart(DispatchStart):
     dataset: Literal["evaluation", "held_out"]
-    tiny: bool
-
-
-class RunStart(DispatchStart):
-    dataset: Literal["queue", "evaluation", "held_out"]
     tiny: bool
 
 

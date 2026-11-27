@@ -6,6 +6,7 @@
 
 - Python: ruff (lint and format), pyright, and pytest with 80% coverage
 - TypeScript: ESLint, Prettier, tsc, and vitest with 80% coverage
+- Service packaging: isolated imports of the backend and worker using their respective deployment dependency groups
 - Playwright end-to-end tests with a scripted agent service on port 8003, local Auth and judge on 8012, and isolated SQLite
 
 The pre-commit hook runs the format, lint, type and unit test checks on every commit.
@@ -50,3 +51,7 @@ When testing a replacement judge, check it against examples with known rubric ou
 - Never push.
 - Don't open `data/evals/` unless you're asked to.
 - Everything must work on Windows: write `package.json` scripts as `uv run` commands or `.mjs` files.
+
+## Live security checks
+
+Use a dedicated verification database for one `npm run seed`. With the default model, run the agent CLI on CLM-1001, dispatch the rest of the queue and evaluate the evaluation set’s tiny five. Verify the sign-in boundary, CLM-1901’s screening referral, the other claims’ screening results and the simulated payment on Dana’s sign-off. Use Playwright on the built dashboard and record the models and costs in `docs/STATUS.md`. Smoke-test the PostgreSQL Compose overlay with a disposable volume and check that records survive a restart.

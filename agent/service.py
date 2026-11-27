@@ -7,8 +7,7 @@ from starlette.concurrency import run_in_threadpool
 
 from agent.checkpoints import saver_factory
 from agent.worker import Worker
-from backend.round_api import Actor, Resolve
-from backend.runs import RunStart
+from undercover_core.contracts import Actor, Resolve, RunStart
 from undercover_core.service_auth import AGENT_KEY_ENV, agent_key, require_agent
 
 

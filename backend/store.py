@@ -16,19 +16,10 @@ from sqlalchemy.engine import RowMapping, make_url
 from sqlalchemy.pool import NullPool
 
 from backend import configuration, evaluations, schema
+from undercover_core.database import POSTGRES_CONNECT_ARGS, sqlite_path
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
-
-
-POSTGRES_CONNECT_ARGS = {
-    "options": "-c search_path=undercover -c timezone=UTC -c statement_timeout=90000",
-    "connect_timeout": 10,
-    "keepalives": 1,
-    "keepalives_idle": 30,
-    "keepalives_interval": 10,
-    "keepalives_count": 3,
-}
 
 
 class ResetBlocked(RuntimeError):
@@ -46,10 +37,6 @@ def postgres_engine(url: str):
         pool_timeout=120,
         skip_autocommit_rollback=True,
     )
-
-
-def sqlite_path() -> str:
-    return os.environ.get("UNDERCOVER_DB", str(ROOT / "undercover.sqlite3"))
 
 
 def utc_now() -> str:

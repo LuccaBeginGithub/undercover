@@ -1,5 +1,6 @@
 """The UnderCover backend."""
 
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
@@ -10,6 +11,7 @@ from backend import (
     auth,
     configuration,
     configuration_api,
+    dashboard,
     metrics,
     payout_api,
     references,
@@ -19,12 +21,13 @@ from backend import (
     settlement,
     store,
 )
+from backend.setup_db import prepare_database
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    await run_in_threadpool(store.initialize)
-    await run_in_threadpool(settlement.settle_legacy_signoffs)
+    if os.getenv("UNDERCOVER_SKIP_STARTUP_SETUP") != "1":
+        await run_in_threadpool(prepare_database)
     try:
         yield
     finally:
@@ -108,3 +111,6 @@ def list_handlers() -> list[dict]:
     """List the claims handlers."""
     with store.database() as db:
         return store.setting(db, "handlers")
+
+
+app.include_router(dashboard.router)

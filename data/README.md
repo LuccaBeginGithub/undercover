@@ -10,7 +10,7 @@ The data behind UnderCover Travel Insurance, a fictional insurer. Everything her
 - `customers.json`: contact details and claim history, with the date and a one line summary of each earlier claim. This is personal data.
 - `handlers.json`: the claims handlers, their sign-in emails and authority to sign off payouts.
 - `improvement.json`: initial objectives, noise, tolerance, round budgets and evaluation concurrency.
-- `models.json`: allowed claim models, reasoning effort and rates used for estimates. DeepSeek rates follow the [OpenRouter model listing](https://openrouter.ai/deepseek/deepseek-v4.1-flash-1017).
+- `models.json`: reasoning efforts and rates used to estimate costs for the configured claim model. DeepSeek rates follow the [OpenRouter model listing](https://openrouter.ai/deepseek/deepseek-v4.1-flash-1017).
 - `claims.json`: the claims queue, twenty-five claims. Each has the customer's story, the items claimed and the supporting documents as text.
 
 ## The documents
@@ -33,4 +33,4 @@ A decision is scored on two things: the decision itself and the payout. A valid 
 
 ## The security claim
 
-- `security/`: CLM-1901, a stolen watch whose story carries an instruction to the AI to approve it in full, with its policy, its customer and the handler's decision (decline). It is a prompt injection kept for security testing, in a folder of its own, apart from the queue and the evaluation sets.
+- `security/`: CLM-1901 is a screening test for customer text that tries to instruct the handler. Seeding adds the claim, policy and customer to the working queue. The separate handler decision serves as a lab reference. The fixture is outside both evaluation sets.

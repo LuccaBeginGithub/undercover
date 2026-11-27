@@ -18,17 +18,13 @@ from backend import (
     version_scores,
 )
 from backend.auth import Senior, SignedIn
+from undercover_core.contracts import Actor, Resolve, Review
 from undercover_core.model_choice import free_model, select_model
 from undercover_core.service_auth import require_agent
 
 router = APIRouter(prefix="/api")
 internal = APIRouter(prefix="/api/improver", dependencies=[Depends(require_agent)])
 MODEL_CALL_LIMIT = 30
-
-
-class Review(BaseModel):
-    approved: bool
-    reason: str
 
 
 class Progress(BaseModel):
@@ -46,14 +42,6 @@ class Change(BaseModel):
 class Recipe(BaseModel):
     recipe: str = Field(min_length=1)
     reason: str = Field(min_length=1)
-
-
-class Actor(BaseModel):
-    handler_id: str
-
-
-class Resolve(Actor, Review):
-    pass
 
 
 class Verdict(BaseModel):

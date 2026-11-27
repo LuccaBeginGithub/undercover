@@ -13,7 +13,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from agent import dispatcher, improver, main
 from agent.improver_client import ImproverClient
-from backend.runs import RunStart
+from undercover_core.contracts import RunStart
 
 logger = logging.getLogger(__name__)
 

@@ -26,6 +26,22 @@ The explanation judge defaults to `qwen/qwen3.7-plus` and can be set separately 
 
 Use the Supabase session pooler URI in `DATABASE_URL` for the `undercover` schema. With `DATABASE_URL` unset, the stack uses `undercover.sqlite3`. Use `UNDERCOVER_DB` to select another SQLite file. The agent service defaults to `http://127.0.0.1:8002` and can be configured through `UNDERCOVER_AGENT`.
 
+## Run with Docker Compose
+
+Set the Supabase public build variables, `UNDERCOVER_API_KEY` and `OPENROUTER_API_KEY` in `.env`. With an existing PostgreSQL or Supabase session-pooler `DATABASE_URL`, start the backend, built dashboard and agent.
+
+```sh
+docker compose up --build -d --wait
+```
+
+For a local PostgreSQL container, set `UNDERCOVER_POSTGRES_PASSWORD` to a random URL-safe password and use the overlay. It selects the local database and stores its records in the `claims-postgres` volume. Supabase still provides handler sign-in.
+
+```sh
+docker compose -f compose.yaml -f compose.postgres.yaml up --build -d --wait
+```
+
+Open the dashboard at `http://127.0.0.1:8000`. Use `UNDERCOVER_PORT` to select a different host port. Compose prepares the database before starting the services. To run the built dashboard directly on a machine with uv, use `npm run build` and `uv run --env-file .env -m uvicorn backend.main:app`. The API still works without a dashboard build. The filtered agent contract is at `/api/agent/openapi.json`.
+
 ## Dispatch and sign-off
 
 Choose 1 to 25 claim agents and click **Start dispatch**. The run panel shows the work in submission order with outcomes, model cost and elapsed and claim working time. After a restart, start a new dispatch to resume eligible claims on their saved threads. Rate limits and timeouts get three tries in the same attempt. Work that exhausts these tries remains in progress. Other failed reviews get a fresh attempt. A second failed review goes to a handler.
@@ -59,6 +75,16 @@ In a read-only Supabase sample with warm connections, the overview took 0.59 sec
 `npm run check` runs the Python, TypeScript and Playwright checks. Automated checks use isolated SQLite files and scripted models. The test agent listens on port 8003.
 
 ## Verification results
+
+### Security
+
+The built dashboard passed a live Playwright sign-in as Dana and showed the screening referral on CLM-1901. A request to an agent-only route without the key returned 401. The CLI approved CLM-1001, and a 15-agent dispatch finished the remaining 25 claims. CLM-1901 was the only screening referral in the queue. Three payouts were held. Dana signed off CLM-1003 in the browser and the backend recorded its $3,750.00 payment once.
+
+The first completed tiny evaluation flagged one ordinary claim even though its screening reason described normal coverage evidence. The prompt now ties the flag to specifically identified instructions. A repeat with the same seed referred CLM-1901 in a separate screening check and flagged none of the tiny five. The repeated evaluation recorded 100% accuracy on those five. Total recorded spend across the live checks and repeats was $0.080589, including $0.002562 for the explanation judge.
+
+`npm run check` passed in a copy without `.env` with 90 Python tests, 13 dashboard tests, nine Playwright tests and both isolated service imports. Python coverage was 92.97% and dashboard statement coverage was 93.31%. The dashboard built with both file-based and environment-only Supabase public settings.
+
+The Compose check started PostgreSQL, seeded 26 claims, and brought the backend and agent to healthy. A saved claim update survived stopping the services and restarting PostgreSQL. The backend served the static dashboard and API without provider credentials. Both images excluded AWS libraries and each other's code. Docker Desktop's BuildKit registry lookup timed out here, so verification used cached official base images and the Docker classic builder.
 
 ### DeepSeek replay
 

@@ -9,7 +9,7 @@ from langchain_core.messages import ToolMessage
 from langchain_core.tools import InjectedToolCallId, tool
 from langgraph.types import Command
 
-from backend.payout import Benefit, Line
+from undercover_core.contracts import Benefit, Line
 
 
 class DecisionBasis(TypedDict):

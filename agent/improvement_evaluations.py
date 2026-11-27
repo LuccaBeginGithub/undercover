@@ -5,7 +5,7 @@ from contextvars import Context
 from uuid import uuid4
 
 from agent.improver_client import ImproverClient
-from backend.runs import RunStart
+from undercover_core.contracts import RunStart
 
 Evaluate = Callable[[str, RunStart, int, str], bool]
 REQUIRED = (("evaluation", 1), ("held_out", 2))

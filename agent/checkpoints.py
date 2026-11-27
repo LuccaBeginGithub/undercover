@@ -11,7 +11,7 @@ from psycopg import Connection
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import ConnectionPool
 
-from backend.store import POSTGRES_CONNECT_ARGS, sqlite_path
+from undercover_core.database import POSTGRES_CONNECT_ARGS, sqlite_path
 
 
 @contextmanager

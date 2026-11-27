@@ -1,0 +1,63 @@
+x-backend-image: &backend-image
+  image: undercover-backend:local
+  build:
+    context: .
+    target: backend
+    args:
+      VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:-}
+      VITE_SUPABASE_PUBLISHABLE_KEY: ${VITE_SUPABASE_PUBLISHABLE_KEY:-}
+
+x-database: &database
+  DATABASE_URL: ${DATABASE_URL:-}
+
+x-agent-key: &agent-key
+  UNDERCOVER_API_KEY: ${UNDERCOVER_API_KEY:-}
+
+x-model: &model
+  MODEL_NAME: ${MODEL_NAME:-}
+  OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+
+services:
+  database-setup:
+    <<: *backend-image
+    command: ["uv", "run", "--no-sync", "-m", "backend.setup_db", "--require-postgres"]
+    environment: *database
+    restart: "no"
+
+  backend:
+    <<: *backend-image
+    environment:
+      <<: [*database, *agent-key, *model]
+      UNDERCOVER_AGENT: http://agent:8002
+      UNDERCOVER_SKIP_STARTUP_SETUP: "1"
+      VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:-}
+      UNDERCOVER_JUDGE_MODEL: ${UNDERCOVER_JUDGE_MODEL:-}
+    depends_on:
+      database-setup:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${UNDERCOVER_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", ".venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+
+  agent:
+    build:
+      context: .
+      target: agent
+    environment:
+      <<: [*database, *agent-key, *model]
+      UNDERCOVER_API_URL: http://backend:8000
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-}
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", ".venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 10

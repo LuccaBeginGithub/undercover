@@ -1,0 +1,32 @@
+x-local-database: &local-database
+  DATABASE_URL: postgresql://undercover:${UNDERCOVER_POSTGRES_PASSWORD:?Set a URL-safe password for Compose PostgreSQL}@postgres:5432/undercover
+
+services:
+  postgres:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_DB: undercover
+      POSTGRES_USER: undercover
+      POSTGRES_PASSWORD: ${UNDERCOVER_POSTGRES_PASSWORD:?Set a URL-safe password for Compose PostgreSQL}
+    volumes:
+      - claims-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "undercover", "-d", "undercover"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+
+  database-setup:
+    environment: *local-database
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  backend:
+    environment: *local-database
+
+  agent:
+    environment: *local-database
+
+volumes:
+  claims-postgres:
