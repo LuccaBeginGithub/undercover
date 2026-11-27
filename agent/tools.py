@@ -7,7 +7,9 @@ from langchain_core.messages import ToolMessage
 from langchain_core.tools import InjectedToolCallId, StructuredTool, tool
 from langgraph.types import Command
 
+from agent.memory import CustomerMemory
 from agent.tool_routes import ClaimRoute
+from undercover_core.activity import ToolEvent
 from undercover_core.contracts import Benefit, Line
 from undercover_core.mcp_client import ToolRefusal
 from undercover_core.tool_contracts import (
@@ -88,6 +90,42 @@ def wrapped_tool(name: str, spec: ToolContract, request: Callable):
         description=spec.description,
         args_schema=spec.inputs,
     )
+
+
+def memory_tool(route: ClaimRoute, memory: CustomerMemory, actor: str):
+    @tool
+    def search_memory(query: str) -> list[dict] | dict:
+        """Search notes about this customer's earlier claims."""
+        try:
+            results = memory.search(actor, route.claim_id, query)
+        except Exception:
+            reason = "Customer memory is temporarily unavailable."
+            route.emit(
+                ToolEvent(
+                    kind="refusal",
+                    name="search_memory",
+                    main_input=query[:200],
+                    source="memory",
+                    message=reason,
+                    lookups=[],
+                )
+            )
+            return {"error": reason, "source": "memory"}
+        claims = ", ".join(dict.fromkeys(result["claim_id"] for result in results))
+        message = f"Found notes from {claims}." if claims else "Found no earlier notes."
+        route.emit(
+            ToolEvent(
+                kind="memory_search",
+                name="search_memory",
+                main_input=query[:200],
+                source="memory",
+                message=message,
+                lookups=[],
+            )
+        )
+        return results
+
+    return search_memory
 
 
 def claim_tools(route: ClaimRoute, on_step: Callable[[str], None]):

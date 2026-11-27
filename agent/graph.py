@@ -1,5 +1,6 @@
 """Checkpointed nodes for one claim review."""
 
+import logging
 from collections.abc import Callable
 from http import HTTPStatus
 from typing import Annotated, NotRequired, TypedDict
@@ -15,10 +16,14 @@ from langgraph.prebuilt import ToolNode
 from langgraph.types import Command, StateSnapshot, interrupt
 
 from agent import screening
+from agent.memory import CustomerMemory
 from agent.tool_routes import ClaimRoute
-from agent.tools import claim_tools
+from agent.tools import claim_tools, memory_tool
 from agent.usage import reported_usage
+from undercover_core.activity import ToolEvent
 from undercover_core.mcp_client import ToolRefusal
+
+logger = logging.getLogger(__name__)
 
 
 class ModelBudgetExceeded(RuntimeError):
@@ -50,12 +55,10 @@ def after_record(state: ClaimState) -> str:
     record = state.get("recorded")
     if not record:
         return "model"
-    if (
-        record["decision"]["outcome"] != "approve"
-        or record["payment"]
-        or record["status"] == "waiting_for_sign_off"
-    ):
+    if record["status"] == "waiting_for_sign_off":
         return END
+    if record["decision"]["outcome"] != "approve" or record["payment"]:
+        return "remember"
     return "pay"
 
 
@@ -87,13 +90,23 @@ class ClaimReview:
         llm: BaseChatModel,
         report: Callable[[str], None],
         checker: Callable[[], screening.Check],
+        *,
+        memory: CustomerMemory | None = None,
     ):
         self.route = route
         self.client = route.client
         self.claim_id = route.claim_id
         self.report = report
         self.checker = checker
+        self.memory = memory
         self.tools, self.legacy_tools = claim_tools(route, report)
+        if memory is not None:
+            claim = self.read_claim()
+            if claim["evaluation_copy"]:
+                self.memory = None
+            else:
+                actor = claim["customer"]["customer_id"]
+                self.tools.append(memory_tool(route, memory, actor))
         self.model = llm.bind_tools(self.tools, parallel_tool_calls=False)
         self.requested_model = getattr(llm, "model_name", None) or llm.get_name()
 
@@ -226,6 +239,31 @@ class ClaimReview:
             result = response.json()
         return {"recorded": settlement_fields(result)}
 
+    def remember(self, state: ClaimState) -> dict:
+        record = state["recorded"]
+        if self.memory is None or record["status"] != "decided":
+            return {}
+        if record["decision"].get("decided_by") == "Security check":
+            return {}
+        try:
+            if not self.memory.remember(self.read_claim()):
+                return {}
+            message = "Saved the claim summary and decision for customer memory."
+        except Exception as error:
+            logger.warning("Customer memory save failed (%s).", type(error).__name__)
+            message = "Customer memory was unavailable. The decision was saved."
+        self.route.emit(
+            ToolEvent(
+                kind="memory_save",
+                name="save_memory",
+                main_input=self.claim_id,
+                source="memory",
+                message=message,
+                lookups=[],
+            )
+        )
+        return {}
+
     def compile(self, saver: BaseCheckpointSaver):
         builder = StateGraph(ClaimState)
         builder.add_node("screen", self.screen)
@@ -235,7 +273,10 @@ class ClaimReview:
         builder.add_node("record", self.record)
         builder.add_node("approval", wait_for_signoff)  # Saved by earlier versions.
         builder.add_node("pay", self.pay)
-        builder.add_conditional_edges(START, after_start, ["screen", "pay", END])
+        builder.add_node("remember", self.remember)
+        builder.add_conditional_edges(
+            START, after_start, ["screen", "pay", "remember", END]
+        )
         builder.add_edge("screen", "screen_result")
         builder.add_conditional_edges(
             "screen_result", after_screen_result, ["model", END]
@@ -244,9 +285,12 @@ class ClaimReview:
             "model", after_model, ["screen_result", "tools", END]
         )
         builder.add_conditional_edges("tools", after_tools, ["record", "model"])
-        builder.add_conditional_edges("record", after_record, ["pay", "model", END])
+        builder.add_conditional_edges(
+            "record", after_record, ["pay", "model", "remember", END]
+        )
         builder.add_edge("approval", END)
-        builder.add_edge("pay", END)
+        builder.add_edge("pay", "remember")
+        builder.add_edge("remember", END)
         return builder.compile(checkpointer=saver)
 
     def read_claim(self) -> dict:
@@ -308,5 +352,4 @@ class ClaimReview:
             if claim["payment"]:
                 settled = {"recorded": settlement_fields(claim)}
                 graph.update_state(config, settled, as_node="pay")
-                return {**saved.values, **settled}
         return graph.invoke(None, config, durability="sync")

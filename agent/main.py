@@ -12,6 +12,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from pydantic import SecretStr
 
 from agent import checkpoints, graph, screening
+from agent.memory import CustomerMemory, Notes, extract
 from agent.tool_routes import ClaimRoute, ignore_event
 from agent.tracing import claim_config
 from undercover_core.activity import ToolEvent
@@ -32,6 +33,8 @@ class SavedReview:
     configuration: dict | None = None
     round_id: str | None = None
     on_event: Callable[[ToolEvent], None] = ignore_event
+    memory: CustomerMemory | None = None
+    evaluation: bool = False
 
 
 def backend() -> httpx.Client:
@@ -93,6 +96,13 @@ def screening_model() -> screening.Check:
     return screening.structured_check(model)
 
 
+def extract_memory(events: tuple[dict, dict]) -> Notes:
+    model = openrouter_model(
+        select_model(MODEL_ENV_PATH), None, require_parameters=True
+    )
+    return extract(model, events)
+
+
 def claim_model(saved: SavedReview | None) -> BaseChatModel:
     effort = (
         saved.configuration.get("reasoning_effort")
@@ -117,6 +127,7 @@ def run(
             llm or claim_model(saved),
             on_step,
             screening_model,
+            memory=saved.memory if saved and not saved.evaluation else None,
         )
         config = claim_config(claim_id, thread_id, saved.run_id if saved else None)
         if saved and saved.configuration:

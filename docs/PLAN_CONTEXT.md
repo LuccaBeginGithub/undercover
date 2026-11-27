@@ -47,7 +47,7 @@ Enable customer memory with `UNDERCOVER_CUSTOMER_MEMORY_ENABLED` against Postgre
 
 Scope `search_memory(query)` to the assigned customer before ranking results. Include relevant customer facts and earlier claim summaries, exclude the current claim’s summary and facts derived solely from it, and keep the existing claim history authoritative for repeat claims. A store outage records a warning on save and a tool refusal on search while preserving the claim result.
 
-- [ ] Stub and PostgreSQL checks cover two allowed source events, extraction, lookup for paraphrased or recent earlier-claim queries, no cross-customer results, replay without duplicates, restart of pending extraction, and absence of sensitive fields. Security referrals and evaluation copies produce no events. Evaluation graphs and memory-disabled graphs have no memory tool. No model call runs against live services in the automated suite. [LangGraph PostgresStore and long-term memory](https://docs.langchain.com/oss/python/langgraph/add-memory)
+- [x] Stub and PostgreSQL checks cover two allowed source events, extraction, lookup for paraphrased or recent earlier-claim queries, no cross-customer results, replay without duplicates, restart of pending extraction, and absence of sensitive fields. Security referrals and evaluation copies produce no events. Evaluation graphs and memory-disabled graphs have no memory tool. No model call runs against live services in the automated suite. [LangGraph PostgresStore and long-term memory](https://docs.langchain.com/oss/python/langgraph/add-memory)
 
 ## Phase 5. Show provenance, decisions and refusals
 

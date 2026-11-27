@@ -19,6 +19,7 @@ from backend import configuration, evaluations, schema
 from undercover_core.activity import ToolEvent
 from undercover_core.database import POSTGRES_CONNECT_ARGS, sqlite_path
 from undercover_core.governance import DOCUMENT_FILES, GOVERNANCE, document, read_yaml
+from undercover_core.memory import CUSTOMER_NAMESPACE, MEMORY_LOCK, PENDING_NAMESPACE
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
@@ -178,6 +179,12 @@ def clear_pilot_data(db: Connection) -> None:
     for name in ("checkpoint_writes", "checkpoint_blobs", "checkpoints", "writes"):
         if name in existing:
             db.execute(table(name).delete())
+    if db.dialect.name == "postgresql" and "store" in existing:
+        db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": MEMORY_LOCK})
+        db.execute(
+            text("DELETE FROM store WHERE prefix LIKE :customers OR prefix = :pending"),
+            {"customers": CUSTOMER_NAMESPACE + ".%", "pending": PENDING_NAMESPACE},
+        )
 
 
 def upgrade_columns(db: Connection) -> None:

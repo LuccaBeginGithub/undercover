@@ -1,11 +1,14 @@
 """Accept dispatches, evaluations and individual claim resumes."""
 
 from contextlib import asynccontextmanager
+from threading import Thread
 
 from fastapi import APIRouter, Depends, FastAPI, Request
 from starlette.concurrency import run_in_threadpool
 
-from agent.checkpoints import saver_factory
+from agent.checkpoints import resources
+from agent.main import extract_memory
+from agent.memory import CustomerMemory
 from agent.worker import Worker
 from undercover_core.contracts import Actor, Resolve, RunStart
 from undercover_core.service_auth import AGENT_KEY_ENV, agent_key, require_agent
@@ -15,14 +18,24 @@ from undercover_core.service_auth import AGENT_KEY_ENV, agent_key, require_agent
 async def lifespan(app: FastAPI):
     if not agent_key():
         raise RuntimeError(f"{AGENT_KEY_ENV} is required to start the agent service.")
-    with saver_factory() as create_saver:
-        worker = Worker(create_saver)
+    with resources() as selected:
+        memory = (
+            CustomerMemory(selected.memory, extract_memory, selected.memory_transaction)
+            if selected.memory is not None
+            else None
+        )
+        worker = Worker(selected.saver, memory)
+        extractor = Thread(target=memory.work, args=(worker.stop,)) if memory else None
+        if extractor:
+            extractor.start()
         app.state.worker = worker
         worker.run_worker.submit(worker.recover_on_startup)
         try:
             yield
         finally:
             await run_in_threadpool(worker.close)
+            if extractor:
+                await run_in_threadpool(extractor.join)
 
 
 app = FastAPI(title="UnderCover Agent", lifespan=lifespan)

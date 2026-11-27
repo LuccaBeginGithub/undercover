@@ -48,6 +48,8 @@ The claim tools can use the private MCP gateway via `UNDERCOVER_GATEWAY_URL`. Th
 
 `npm run dev` starts the governance context service at `http://127.0.0.1:8006/mcp`. The claim graph uses that direct URL by default. Compose uses the private gateway and expects three distinct values in `.env` for `UNDERCOVER_CONTEXT_KEY`, `UNDERCOVER_GATEWAY_KEY` and `UNDERCOVER_GATEWAY_CONTEXT_KEY`. Database setup imports the authoritative plans and document versions from `context/`.
 
+Set `UNDERCOVER_CUSTOMER_MEMORY_ENABLED=1` with a PostgreSQL `DATABASE_URL` to enable customer memory. The agent queues a short summary and decision for background extraction and can search notes from the same customer's earlier claims. Evaluation copies and security referrals do not create memory. The application uses saved claim history for repeat-claim checks.
+
 Choose 1 to 25 claim agents and click **Start dispatch**. The run panel shows the work in submission order with outcomes, model cost and elapsed and claim working time. After a restart, start a new dispatch to resume eligible claims on their saved threads. Rate limits and timeouts get three tries in the same attempt. Work that exhausts these tries remains in progress. Other failed reviews get a fresh attempt. A second failed review goes to a handler.
 
 Open an approval waiting for sign-off, sign in as Dana Whitfield, and click **Sign off payment**. The backend records the sign-off and the exact simulated payment together, even when the worker is offline. The claim is immediately **Decided**. During database setup, previously signed unpaid approvals settle once under their original sign-off.

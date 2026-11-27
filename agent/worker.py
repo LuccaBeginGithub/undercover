@@ -13,6 +13,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from agent import dispatcher, improver, main
 from agent.improver_client import ImproverClient
+from agent.memory import CustomerMemory
 from undercover_core.activity import ToolEvent
 from undercover_core.contracts import RunStart
 
@@ -20,8 +21,13 @@ logger = logging.getLogger(__name__)
 
 
 class Worker:
-    def __init__(self, saver: Callable[[], BaseCheckpointSaver]):
+    def __init__(
+        self,
+        saver: Callable[[], BaseCheckpointSaver],
+        memory: CustomerMemory | None = None,
+    ):
         self.saver = saver
+        self.memory = memory
         self.run_worker = ThreadPoolExecutor(max_workers=1)
         self.claim_workers = ThreadPoolExecutor(max_workers=4)
         self.claim_locks: dict[str, LockType] = {}
@@ -276,7 +282,9 @@ class Worker:
                     work_id,
                     ticket.get("configuration"),
                     ticket.get("round_id"),
-                    tool_activity,
+                    on_event=tool_activity,
+                    memory=self.memory,
+                    evaluation=ticket.get("evaluation", False),
                 ),
             )
         except dispatcher.TRANSIENT_ERRORS:
