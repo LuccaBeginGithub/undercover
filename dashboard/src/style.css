@@ -180,7 +180,7 @@ h3 {
 }
 .metrics {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   gap: 12px;
   margin: 30px 0;
 }
@@ -233,6 +233,10 @@ h3 {
 .in_progress {
   --dot: #118ab2;
   --badge: #dff4fa;
+}
+.sent_back {
+  --dot: #775899;
+  --badge: #eee5f7;
 }
 .waiting_for_sign_off,
 .decline {
@@ -714,11 +718,13 @@ details:last-child {
   padding: 0;
 }
 .settings-fields label,
+.handler-review,
 dialog label {
   display: grid;
   gap: 0.35rem;
 }
 .settings-fields input,
+.handler-review textarea,
 dialog textarea {
   background: var(--page);
   color: var(--ink);
@@ -726,6 +732,15 @@ dialog textarea {
   border-radius: 0.5rem;
   padding: 0.6rem;
   width: 100%;
+}
+.handler-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.handler-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 dialog {
   width: min(34rem, calc(100% - 2rem));

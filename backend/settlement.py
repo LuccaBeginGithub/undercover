@@ -8,8 +8,8 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import Connection, select
 
-from backend import agent_client, calculations, references, schema, store
-from backend.auth import Senior
+from backend import agent_client, calculations, claim_work, references, schema, store
+from backend.auth import Handler, Senior
 from undercover_core.service_auth import require_agent
 
 router = APIRouter(prefix="/api/claims/{claim_id}")
@@ -54,6 +54,12 @@ class Decision(BaseModel):
 
 class Payment(BaseModel):
     amount: Money
+
+
+class SendBack(BaseModel):
+    note: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)
+    ]
 
 
 class ScreeningReferral(BaseModel):
@@ -308,6 +314,7 @@ def save_signoff(claim_id: str, handler_id: str) -> dict:
         }:
             raise HTTPException(422, "Choose an eligible claims handler.")
         signed_off_at = store.utc_now()
+        claim_work.freeze_held(db, claim_id, row["decision_cents"])
         write_signoff(db, claim_id, handler_id, signed_off_at)
         return pay(db, claim_id, row["decision_cents"])
 
@@ -351,5 +358,48 @@ def settle_legacy_signoffs() -> None:
 def sign_off(claim_id: str, handler: Senior, tasks: BackgroundTasks) -> dict:
     """Record a senior handler's sign-off and pay the approved amount once."""
     result = save_signoff(claim_id, handler.handler_id)
+    tasks.add_task(agent_client.notify, f"/claims/{claim_id}/handler-resume")
+    return result
+
+
+def return_decision(claim_id: str, note: str, handler: Handler) -> dict:
+    with store.database(write=True, claim_id=claim_id) as db:
+        row = store.detail_row(db, claim_id)
+        if row["evaluation_copy"]:
+            raise HTTPException(409, "Evaluation claims cannot be sent back.")
+        if row["status"] != "waiting_for_sign_off":
+            raise HTTPException(409, "This claim is not waiting for sign-off.")
+        decision = store.decision_detail(row)
+        db.execute(
+            schema.returned_decisions.insert().values(
+                claim_id=claim_id,
+                handler_id=handler.handler_id,
+                handler_name=handler.name,
+                note=note,
+                returned_at=store.utc_now(),
+                decision=json.dumps(decision),
+            )
+        )
+        claim_work.freeze_held(db, claim_id, row["decision_cents"])
+        for table in (
+            schema.decision_references,
+            schema.decisions,
+            schema.payout_calculations,
+            schema.review_failures,
+        ):
+            db.execute(table.delete().where(table.c.claim_id == claim_id))
+        set_status(db, claim_id, "sent_back")
+        store.event(db, claim_id, f"Sent back by {handler.name}. {note}")
+        return store.detail(db, claim_id) | {
+            "returned_decisions": claim_work.history(db, claim_id)
+        }
+
+
+@router.post("/send-back", operation_id="send_back_claim")
+def send_back(
+    claim_id: str, action: SendBack, handler: Senior, tasks: BackgroundTasks
+) -> dict:
+    """Send a held decision back for review with a senior handler's note."""
+    result = return_decision(claim_id, action.note, handler)
     tasks.add_task(agent_client.notify, f"/claims/{claim_id}/handler-resume")
     return result

@@ -28,9 +28,9 @@ Add a senior-handler `send_back_claim` operation that requires a trimmed note of
 
 On the same checkpoint thread, start a new review revision for the note, clearing the graph’s active decision and resetting the model-call allowance. Inject the named senior handler’s note through code with the requirement to check the wording and manual, and to refer if the request is unsupported. Persist the revision so a retry cannot reset the allowance or resurrect the earlier approval. Apply the same calculation, gateway and approval rules to the revised decision.
 
-- [ ] Tests cover blank/oversize notes, non-senior handlers, evaluation copies, claims in the wrong state, a simultaneous send-back and sign-off, concurrent claim acquisition and an old approval that can no longer be paid. Confirm the loser of each race makes no change.
-- [ ] Test repeated send-backs and decisions that pay within the limit, wait again, or refer. When the resume cannot be delivered, the next dispatch recovers the saved note. A live resume keeps its claim out of the dispatch. A dispatch that reaches an expired reservation can resume the saved thread.
-- [ ] Browser tests show both actions only to eligible handlers, the new status, prior decisions with their full notes and authors, progress on review, and guidance when the claim is waiting for the next dispatch.
+- [x] Tests cover blank/oversize notes, non-senior handlers, evaluation copies, claims in the wrong state, a simultaneous send-back and sign-off, concurrent claim acquisition and an old approval that can no longer be paid. Confirm the loser of each race makes no change.
+- [x] Test repeated send-backs and decisions that pay within the limit, wait again, or refer. When the resume cannot be delivered, the next dispatch recovers the saved note. A live resume keeps its claim out of the dispatch. A dispatch that reaches an expired reservation can resume the saved thread.
+- [x] Browser tests show both actions only to eligible handlers, the new status, prior decisions with their full notes and authors, progress on review, and guidance when the claim is waiting for the next dispatch.
 
 ## Phase 3. Serve the agent independently
 

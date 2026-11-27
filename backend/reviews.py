@@ -8,7 +8,16 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, select, text
 
-from backend import agent_client, evaluations, metrics, runs, schema, settlement, store
+from backend import (
+    agent_client,
+    claim_work,
+    evaluations,
+    metrics,
+    runs,
+    schema,
+    settlement,
+    store,
+)
 from backend.auth import SignedIn
 from backend.configuration import for_run
 from backend.round_store import TERMINAL, can_start_claim
@@ -25,6 +34,12 @@ MODEL_CALL_LIMIT = 30
 class FinishReview(BaseModel):
     thread_id: str
     failed: bool
+    work_id: str
+    paused: bool
+
+
+class WorkLease(BaseModel):
+    work_id: str
 
 
 class Activity(BaseModel):
@@ -92,12 +107,15 @@ def acquire_claim(claim_id: str, request: WorkRequest) -> dict | None:
 def acquire(db: Connection, claim_id: str, run_id: str | None) -> dict | None:
     record = store.detail(db, claim_id)
     paid = run_id is None and paid_answer(record)
-    if not paid and record["status"] not in {"waiting", "in_progress"}:
+    if not paid and record["status"] not in {"waiting", "in_progress", "sent_back"}:
         return None
     if not eligible(db, claim_id, run_id) or (
         run_id and not can_start_claim(db, run_id)
     ):
         return None
+    if claim_work.active(db, claim_id):
+        return None
+    claim_work.release(db, claim_id)
     thread = db.scalar(
         select(schema.reviews.c.thread_id).where(schema.reviews.c.claim_id == claim_id)
     )
@@ -105,9 +123,21 @@ def acquire(db: Connection, claim_id: str, run_id: str | None) -> dict | None:
         if paid:
             return None
         thread = begin(db, claim_id)
+    elif record["status"] == "sent_back":
+        settlement.set_status(db, claim_id, "in_progress")
+        store.event(db, claim_id, "Review resumed after send-back.")
+    revision = claim_work.revision(db, claim_id)
+    budget = thread if revision is None else f"{thread}:{revision['id']}"
+    work_id = metrics.start(db, claim_id, budget, run_id)
+    db.execute(
+        schema.claim_leases.insert().values(
+            claim_id=claim_id, work_id=work_id, heartbeat_at=store.utc_now()
+        )
+    )
     return {
         "thread_id": thread,
-        "signoff": record["signoff"],
+        "budget": budget,
+        "revision": revision,
         "evaluation": record["evaluation_copy"],
         "configuration": for_run(db, run_id),
         "round_id": db.scalar(
@@ -117,7 +147,7 @@ def acquire(db: Connection, claim_id: str, run_id: str | None) -> dict | None:
         )
         if run_id
         else None,
-        "work_id": metrics.start(db, claim_id, thread, run_id),
+        "work_id": work_id,
     }
 
 
@@ -135,11 +165,36 @@ def read_resume(claim_id: str) -> dict:
                 schema.reviews.c.claim_id == claim_id
             )
         )
-    if not thread or not paid_answer(record):
+    if record["status"] != "sent_back" and (not thread or not paid_answer(record)):
         raise HTTPException(
             409, "This claim has no saved review with a handler answer."
         )
     return {"thread_id": thread}
+
+
+@agent_router.post("/claims/{claim_id}/lease", operation_id="heartbeat_claim_review")
+def heartbeat(claim_id: str, request: WorkLease) -> dict:
+    """Renew a claim reservation while its worker is active."""
+    table = schema.claim_leases
+    with store.database(write=True, claim_id=claim_id) as db:
+        if (
+            not claim_work.active(db, claim_id)
+            or not db.execute(
+                table.update()
+                .where(table.c.claim_id == claim_id, table.c.work_id == request.work_id)
+                .values(heartbeat_at=store.utc_now())
+            ).rowcount
+        ):
+            raise HTTPException(409, "The claim reservation has expired.")
+    return {"owned": True}
+
+
+@agent_router.post("/claims/{claim_id}/release", operation_id="release_claim_review")
+def release_claim(claim_id: str, request: WorkLease) -> dict:
+    """Release a claim reservation before retrying its saved checkpoint."""
+    with store.database(write=True, claim_id=claim_id) as db:
+        claim_work.release(db, claim_id, request.work_id)
+    return {"released": True}
 
 
 def eligible(db: Connection, claim_id: str, run_id: str | None) -> bool:
@@ -197,16 +252,23 @@ def clear_evaluation_reviews(run_id: str) -> dict:
 
 
 @agent_router.post("/claims/{claim_id}/finish", operation_id="finish_claim_review")
-def finish_claim(claim_id: str, outcome: FinishReview) -> dict:
+def finish_claim(claim_id: str, outcome: FinishReview, tasks: BackgroundTasks) -> dict:
     """Close a completed claim attempt or record its failure."""
     with store.database(write=True, claim_id=claim_id) as db:
-        table = schema.reviews
-        current = db.execute(
-            select(table.c.thread_id).where(table.c.claim_id == claim_id)
-        ).scalar_one_or_none()
-        if current == outcome.thread_id:
-            finish(db, claim_id, outcome.failed)
+        lease = schema.claim_leases
+        owner = db.scalar(select(lease.c.work_id).where(lease.c.claim_id == claim_id))
+        if owner != outcome.work_id or not claim_work.active(db, claim_id):
+            raise HTTPException(409, "The claim reservation has expired.")
         saved = store.detail(db, claim_id)
+        needs_resume = saved["status"] == "sent_back" or (
+            outcome.paused and paid_answer(saved)
+        )
+        if not needs_resume:
+            finish(db, claim_id, outcome.failed)
+        claim_work.release(db, claim_id, outcome.work_id)
+        saved = store.detail(db, claim_id)
+    if needs_resume:
+        tasks.add_task(agent_client.notify, f"/claims/{claim_id}/handler-resume")
     return delegation_result(claim_id, saved)
 
 

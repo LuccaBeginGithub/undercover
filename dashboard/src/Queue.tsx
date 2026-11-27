@@ -33,8 +33,8 @@ function QueueHeader({
   const [concurrency, setConcurrency] = useState("3");
   const claims = data?.claims ?? [];
   const running = data?.run?.status === "running";
-  const available = claims.some(
-    (row) => row.status === "waiting" || row.status === "in_progress",
+  const available = claims.some((row) =>
+    ["waiting", "in_progress", "sent_back"].includes(row.status),
   );
   const count = Number(concurrency);
   const canStart =

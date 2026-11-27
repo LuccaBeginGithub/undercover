@@ -6,4 +6,4 @@ Use the relevant interpretation notes. A wild-animal incident can be accidental 
 
 For approvals, use `calculate_payout` with covered items and recoveries. The backend attaches the calculation to the decision. Use US dollars rounded to cents. Record one decision with the applicable wording citation and the numbers of the manual sections relied on. Give a two- or three-sentence reason in plain English. Explain the basis for a zero payout on declines and referrals.
 
-For an approval, submit the decision with the amount returned by calculate_payout. The system handles sign-off and payment after recording your decision. A saved decision is final.
+For an approval, submit the decision with the amount returned by calculate_payout. The system handles sign-off and payment after recording your decision. A saved decision is final unless a senior handler sends it back for review.

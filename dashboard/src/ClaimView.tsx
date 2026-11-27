@@ -38,6 +38,12 @@ function Decision({
     return (
       <p>Two reviews ended without a decision. Check the review activity.</p>
     );
+  if (claim.status === "sent_back")
+    return (
+      <p>
+        If the agent is unavailable, the next dispatch will review the note.
+      </p>
+    );
   if (!decision)
     return (
       <p>
@@ -46,6 +52,23 @@ function Decision({
           : "Awaiting review."}
       </p>
     );
+  return (
+    <>
+      <DecisionRecord decision={decision} />
+      {decision.outcome === "approve" ? (
+        <Settlement claim={claim} decision={decision} handlers={handlers} />
+      ) : (
+        <p className="citation">Payout {money(decision.payout)}</p>
+      )}
+    </>
+  );
+}
+
+function DecisionRecord({
+  decision,
+}: {
+  readonly decision: NonNullable<Claim["decision"]>;
+}) {
   return (
     <>
       <p className="outcome">{label(decision.outcome)}</p>
@@ -66,12 +89,29 @@ function Decision({
           {decision.decided_at && " · " + dateTime(decision.decided_at)}
         </p>
       )}
-      {decision.outcome === "approve" ? (
-        <Settlement claim={claim} decision={decision} handlers={handlers} />
-      ) : (
-        <p className="citation">Payout {money(decision.payout)}</p>
-      )}
     </>
+  );
+}
+
+function ReturnedDecisions({ claim }: { readonly claim: Claim }) {
+  if (!claim.returned_decisions?.length) return null;
+  return (
+    <section className="panel">
+      <h2>Prior decisions</h2>
+      {claim.returned_decisions.map((record) => (
+        <details key={record.id} open>
+          <summary>
+            {label(record.decision.outcome)} · {money(record.decision.payout)}
+          </summary>
+          <p className="citation">
+            Sent back by {record.handler_name} · {dateTime(record.returned_at)}
+          </p>
+          <p className="handler-note">{record.note}</p>
+          <DecisionRecord decision={record.decision} />
+          {record.decision.hold_reason && <p>{record.decision.hold_reason}</p>}
+        </details>
+      ))}
+    </section>
   );
 }
 
@@ -236,15 +276,16 @@ export function ClaimView({ id }: { readonly id: string }) {
     if (handlerResource.error) handlerResource.refresh();
   }
 
-  async function act(action: "run" | "sign-off") {
+  async function act(action: "run" | "sign-off" | "send-back", note?: string) {
     setProblem("");
     setBusy(true);
     try {
       const saved = await api<Claim>(path + "/" + action, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        body: note === undefined ? undefined : JSON.stringify({ note }),
       });
-      if (action === "sign-off") {
+      if (action !== "run") {
         claimResource.setData(saved);
       }
     } catch (e) {
@@ -294,6 +335,7 @@ export function ClaimView({ id }: { readonly id: string }) {
             <Decision claim={claim} handlers={handlers} />
             <ClaimActions claim={claim} busy={busy} act={act} />
           </section>
+          <ReturnedDecisions claim={claim} />
           <ContextUsed activity={activity} />
           <section className="panel">
             <h2>Review activity</h2>
@@ -320,7 +362,10 @@ function ClaimActions({
 }: {
   readonly claim: Claim;
   readonly busy: boolean;
-  readonly act: (action: "run" | "sign-off") => Promise<void>;
+  readonly act: (
+    action: "run" | "sign-off" | "send-back",
+    note?: string,
+  ) => Promise<void>;
 }) {
   const handler = useHandler();
   if (claim.evaluation_copy) return null;
@@ -339,15 +384,83 @@ function ClaimActions({
   if (claim.status !== "waiting_for_sign_off") return null;
   if (!handler?.can_approve_over_limit)
     return <p>A senior claims handler must sign off this payment.</p>;
+  return <HandlerReview busy={busy} act={act} />;
+}
+
+function HandlerReview({
+  busy,
+  act,
+}: {
+  readonly busy: boolean;
+  readonly act: (
+    action: "sign-off" | "send-back",
+    note?: string,
+  ) => Promise<void>;
+}) {
+  const [addingNote, setAddingNote] = useState(false);
+  const [note, setNote] = useState("");
+  if (addingNote)
+    return (
+      <form
+        className="handler-review"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!busy && note.trim()) void act("send-back", note.trim());
+        }}
+      >
+        <label htmlFor="handler-review-note">
+          What should the agent review again?
+        </label>
+        <textarea
+          id="handler-review-note"
+          required
+          maxLength={1000}
+          rows={4}
+          disabled={busy}
+          value={note}
+          onChange={(event) => {
+            setNote(event.target.value);
+          }}
+        />
+        <div className="handler-review-actions">
+          <button
+            type="submit"
+            className="primary"
+            disabled={busy || !note.trim()}
+          >
+            Send back for review
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setAddingNote(false);
+            }}
+          >
+            Cancel
+          </button>
+        </div>
+      </form>
+    );
   return (
-    <button
-      className="primary"
-      disabled={busy}
-      onClick={() => {
-        void act("sign-off");
-      }}
-    >
-      Sign off payment
-    </button>
+    <div className="handler-review-actions">
+      <button
+        className="primary"
+        disabled={busy}
+        onClick={() => {
+          void act("sign-off");
+        }}
+      >
+        Sign off payment
+      </button>
+      <button
+        disabled={busy}
+        onClick={() => {
+          setAddingNote(true);
+        }}
+      >
+        Send back
+      </button>
+    </div>
   );
 }

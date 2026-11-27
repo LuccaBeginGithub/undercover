@@ -217,6 +217,12 @@ def test_evaluation_copies_and_scores(client, connected_agent, monkeypatch, case
         == 409
     )
     assert client.post(f"/api/claims/{claim_id}/run").status_code == 409
+    assert (
+        client.post(
+            f"/api/claims/{claim_id}/send-back", json={"note": "Check the receipt."}
+        ).status_code
+        == 409
+    )
     with open_saver() as saver:
         assert not list(saver.list(None))
     assert result["scores"]["straight_through"] == 1

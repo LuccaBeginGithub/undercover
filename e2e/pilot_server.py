@@ -12,7 +12,7 @@ from uuid import uuid4
 
 import uvicorn
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.store.memory import InMemoryStore
 
@@ -74,6 +74,8 @@ class PilotModel(BaseChatModel):
         )
         claim = json.loads(record.text)
         claim_id = claim["claim_id"]
+        revised = any(isinstance(message, HumanMessage) and
+                      message.text.startswith("Senior handler ") for message in messages)
         outcome, payout, reason, section = {
             "CLM-1001": (
                 "approve",
@@ -99,6 +101,12 @@ class PilotModel(BaseChatModel):
                 "The costs qualify. The payment awaits handler sign-off.",
                 "Section 7",
             ),
+            "CLM-1024": (
+                "approve",
+                1200,
+                "The first review approved the full amount.",
+                "Section 7",
+            ),
         }.get(
             claim_id,
             (
@@ -108,6 +116,8 @@ class PilotModel(BaseChatModel):
                 "Section 11",
             ),
         )
+        if revised:
+            outcome, payout, reason = "refer", 0, "A handler needs to verify the receipt."
         if outcome == "approve" and stage == "read_sections":
             return "calculate_payout", {
                 "benefit": "emergency_medical",

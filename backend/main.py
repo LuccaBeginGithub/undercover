@@ -9,6 +9,7 @@ from starlette.concurrency import run_in_threadpool
 from backend import (
     agent_api,
     auth,
+    claim_work,
     configuration,
     configuration_api,
     dashboard,
@@ -76,7 +77,9 @@ def list_claims() -> list[dict]:
 def read_claim(claim_id: str) -> dict:
     """Read the claim, supporting evidence and policy terms."""
     with store.database() as db:
-        return store.detail(db, claim_id)
+        return store.detail(db, claim_id) | {
+            "returned_decisions": claim_work.history(db, claim_id)
+        }
 
 
 @app.get(

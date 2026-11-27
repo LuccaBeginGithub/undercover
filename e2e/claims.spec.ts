@@ -171,3 +171,54 @@ for (const [id, outcome, reason] of [
     },
   );
 }
+
+test("gives a senior handler a new review and keeps the prior decision", async ({
+  page,
+  browser,
+}) => {
+  await openAndReview(page, "CLM-1024");
+  await expect(page.getByText("Payment held for sign-off")).toBeVisible();
+  const junior = await browser.newPage();
+  try {
+    await junior.goto("/#claims/CLM-1024");
+    await signIn(junior, "marcus.oyelaran");
+    await expect(
+      junior.getByText("A senior claims handler must sign off this payment."),
+    ).toBeVisible();
+    await expect(junior.getByRole("button", { name: "Send back" })).toHaveCount(
+      0,
+    );
+    await expect(
+      junior.getByRole("button", { name: "Sign off payment" }),
+    ).toHaveCount(0);
+  } finally {
+    await junior.close();
+  }
+  await expect(
+    page.getByRole("button", { name: "Sign off payment" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Send back", exact: true }).click();
+  const submit = page.getByRole("button", { name: "Send back for review" });
+  await expect(submit).toBeDisabled();
+  await page
+    .getByLabel("What should the agent review again?")
+    .fill("Verify the original receipt.");
+  const accepted = page.waitForResponse((response) =>
+    response.url().endsWith("/send-back"),
+  );
+  await submit.click();
+  expect(await (await accepted).json()).toMatchObject({ status: "sent_back" });
+  await expect(
+    page.getByText("A handler needs to verify the receipt."),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Prior decisions" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Verify the original receipt.", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Sent back by Dana Whitfield · .*UTC/),
+  ).toBeVisible();
+  await expect(page.getByText("Approve · $1,200.00")).toBeVisible();
+});

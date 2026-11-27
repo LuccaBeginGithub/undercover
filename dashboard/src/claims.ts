@@ -2,6 +2,7 @@ export const statuses = {
   waiting: "Waiting",
   in_progress: "In progress",
   waiting_for_sign_off: "Waiting for sign-off",
+  sent_back: "Sent back",
   decided: "Decided",
   needs_handler: "Left for a handler",
 };
@@ -82,6 +83,13 @@ export interface Claim extends Omit<
     signed_off_at?: string | null;
     hold_reason?: string;
   } | null;
+  returned_decisions?: {
+    id: number;
+    handler_name: string;
+    note: string;
+    returned_at: string;
+    decision: NonNullable<Claim["decision"]>;
+  }[];
   payment: {
     amount: number;
     handler_id: string | null;

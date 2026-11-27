@@ -35,6 +35,8 @@ class SavedReview:
     on_event: Callable[[ToolEvent], None] = ignore_event
     memory: CustomerMemory | None = None
     evaluation: bool = False
+    revision: dict | None = None
+    budget: str | None = None
 
 
 def backend() -> httpx.Client:
@@ -143,6 +145,7 @@ def run(
             metadata["langfuse_tags"] = [saved.run_id, saved.round_id]
         if saved is not None:
             config.setdefault("configurable", {})["work_id"] = saved.work_id
-            return review.run(saved.saver, config)
+            config.setdefault("configurable", {})["review_budget"] = saved.budget
+            return review.run(saved.saver, config, revision=saved.revision)
         with checkpoints.open_saver() as checkpoint:
             return review.run(checkpoint, config)

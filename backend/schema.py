@@ -76,6 +76,17 @@ reviews = Table(
     Column("claim_id", Text, ForeignKey("claims.id"), primary_key=True),
     Column("thread_id", Text, unique=True, nullable=False),
 )
+returned_decisions = Table(
+    "returned_decisions",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("claim_id", Text, ForeignKey("claims.id"), nullable=False, index=True),
+    Column("handler_id", Text, nullable=False),
+    Column("handler_name", Text, nullable=False),
+    Column("note", Text, nullable=False),
+    Column("returned_at", Text, nullable=False),
+    Column("decision", Text, nullable=False),
+)
 payout_calculations = Table(
     "payout_calculations",
     metadata,
@@ -139,6 +150,13 @@ work_slices = Table(
     Column("started_at", Text, nullable=False),
     Column("last_seen_at", Text, nullable=False),
     Column("finished_at", Text),
+)
+claim_leases = Table(
+    "claim_leases",
+    metadata,
+    Column("claim_id", Text, ForeignKey("claims.id"), primary_key=True),
+    Column("work_id", Text, ForeignKey("claim_work_slices.id"), nullable=False),
+    Column("heartbeat_at", Text, nullable=False),
 )
 model_usage = Table(
     "claim_model_usage",

@@ -56,6 +56,8 @@ Open an approval waiting for sign-off, sign in as Dana Whitfield, and click **Si
 
 Queue approvals waiting for sign-off pause their claim checkpoint. Sign-off wakes the worker after payment commits. Evaluation copies finish without pausing. When the worker never receives the sign-off notification, the payment remains visible and the claim may be absent from customer memory.
 
+Dana can also send a held decision back with a note. The claim keeps the earlier decision, note, author and time. The worker uses the saved thread for a new review with a fresh model-call allowance. If the notification fails, a dispatch can take the claim in submission order. A live review reservation prevents a second worker from taking the same claim.
+
 Use `uv run -m agent CLM-1001` to start or resume one named claim with the services running.
 
 ## Scoreboard

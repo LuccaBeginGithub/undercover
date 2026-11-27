@@ -9,6 +9,7 @@ from sqlalchemy import Connection, case, func, select, text
 
 from backend import (
     agent_service,
+    claim_work,
     configuration,
     evaluations,
     judge,
@@ -54,13 +55,13 @@ def queue_candidates(db: Connection, excluded: set[str]) -> list[str]:
         text("""
         SELECT c.id, c.evidence FROM claims c
         LEFT JOIN evaluation_copies e ON e.claim_id=c.id
-        WHERE c.status IN ('waiting', 'in_progress') AND e.claim_id IS NULL
+        WHERE c.status IN ('waiting', 'in_progress', 'sent_back') AND e.claim_id IS NULL
     """)
     )
     ordered = sorted(
         (json.loads(row.evidence).get("submitted_on", ""), row.id)
         for row in rows
-        if row.id not in excluded
+        if row.id not in excluded and not claim_work.active(db, row.id)
     )
     return [claim_id for _, claim_id in ordered]
 

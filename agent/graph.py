@@ -39,6 +39,7 @@ class ClaimState(TypedDict):
     screening: NotRequired[dict]
     screening_reported: NotRequired[bool]
     evaluation: NotRequired[bool]
+    revision_id: NotRequired[int]
 
 
 def after_model(state: ClaimState) -> str:
@@ -78,7 +79,35 @@ def wait_for_signoff(state: ClaimState) -> dict:
             "payout": state["recorded"]["decision"]["payout"],
         }
     )
+    if revision := answer.get("revision"):
+        return review_revision(revision)
     return {"recorded": answer}
+
+
+def review_revision(revision: dict) -> dict:
+    return {
+        "revision_id": revision["id"],
+        "draft": None,
+        "recorded": {},
+        "messages": [
+            HumanMessage(
+                id=f"handler-review-{revision['id']}",
+                content=(
+                    f"Senior handler {revision['handler_name']} "
+                    "sent back the decision. "
+                    "Review their note against the policy wording and claims manual. "
+                    "If the request is unsupported, refer the claim and explain why. "
+                    "Read the relevant sections and save a fresh calculation "
+                    "for any approval.\n\n"
+                    f"Handler note:\n{revision['note']}"
+                ),
+            )
+        ],
+    }
+
+
+def after_approval(state: ClaimState) -> str:
+    return "remember" if state["recorded"] else "model"
 
 
 def after_payment(state: ClaimState) -> str:
@@ -119,7 +148,8 @@ class ClaimReview:
         self.requested_model = getattr(llm, "model_name", None) or llm.get_name()
 
     def reserve_call(self, config: RunnableConfig) -> int:
-        thread_id = config.get("configurable", {})["thread_id"]
+        settings = config.get("configurable", {})
+        thread_id = settings.get("review_budget") or settings["thread_id"]
         reserved = self.client.post(f"/api/agent/threads/{thread_id}/model-call")
         if reserved.status_code == HTTPStatus.CONFLICT:
             raise ModelBudgetExceeded("The review used all 30 model calls.")
@@ -296,7 +326,7 @@ class ClaimReview:
         builder.add_conditional_edges(
             "record", after_record, ["pay", "model", "approval", "remember", END]
         )
-        builder.add_edge("approval", "remember")
+        builder.add_conditional_edges("approval", after_approval, ["remember", "model"])
         builder.add_conditional_edges(
             "pay", after_payment, ["approval", "remember", END]
         )
@@ -323,11 +353,17 @@ class ClaimReview:
         self,
         saver: BaseCheckpointSaver,
         config: RunnableConfig,
+        *,
+        revision: dict | None = None,
     ) -> str:
         graph = self.compile(saver)
         saved = graph.get_state(config)
         if not saved.values:
             initial = self.initial_state(self.read_claim(), config)
+            if revision and not initial["recorded"]:
+                update = review_revision(revision)
+                initial["revision_id"] = update["revision_id"]
+                initial["messages"].extend(update["messages"])
             result = graph.invoke(initial, config, durability="sync")
         elif saved.interrupts:
             result = saved.values
@@ -342,10 +378,13 @@ class ClaimReview:
 
         if saved.interrupts or result.get("__interrupt__"):
             claim = self.read_claim()
+            answer = None
             if claim["signoff"] and claim["payment"]:
-                result = graph.invoke(
-                    Command(resume=settlement_fields(claim)), config, durability="sync"
-                )
+                answer = settlement_fields(claim)
+            elif revision and revision["id"] > result.get("revision_id", 0):
+                answer = {"revision": revision}
+            if answer:
+                result = graph.invoke(Command(resume=answer), config, durability="sync")
         messages = result.get("messages", [])
         return messages[-1].text if messages else ""
 

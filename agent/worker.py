@@ -1,7 +1,6 @@
 """Run the claim harness for dispatches and standalone resumes."""
 
 import logging
-from _thread import LockType
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event, Lock
@@ -12,6 +11,7 @@ from fastapi import HTTPException
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from agent import dispatcher, improver, main
+from agent.heartbeat import Heartbeats
 from agent.improver_client import ImproverClient
 from agent.memory import CustomerMemory
 from undercover_core.activity import ToolEvent
@@ -30,17 +30,17 @@ class Worker:
         self.memory = memory
         self.run_worker = ThreadPoolExecutor(max_workers=1)
         self.claim_workers = ThreadPoolExecutor(max_workers=4)
-        self.claim_locks: dict[str, LockType] = {}
-        self.scheduled: set[str] = set()
         self.lock = Lock()
         self.stop = Event()
         self.ready = Event()
         self.running: str | None = None
+        self.heartbeats = Heartbeats()
 
     def close(self) -> None:
         self.stop.set()
         self.run_worker.shutdown(cancel_futures=True)
         self.claim_workers.shutdown(cancel_futures=True)
+        self.heartbeats.close()
 
     def start(self, spec: RunStart) -> str:
         with self.lock:
@@ -56,7 +56,7 @@ class Worker:
                 "held_out": "An evaluation",
             }[spec.dataset]
             run_id = str(uuid4())
-            self.run_worker.submit(self.run, run_id, spec, sorted(self.scheduled))
+            self.run_worker.submit(self.run, run_id, spec, [])
         return run_id
 
     def run(self, run_id: str, spec: RunStart, skipped: list[str]) -> None:
@@ -208,43 +208,24 @@ class Worker:
         client.post(f"{path}/clear-reviews").raise_for_status()
 
     def wake_claim(self, claim_id: str) -> None:
-        with self.lock:
-            if claim_id in self.scheduled:
-                return
-            self.scheduled.add(claim_id)
-            self.claim_workers.submit(self.run_standalone, claim_id)
+        self.claim_workers.submit(self.run_standalone, claim_id)
 
     def resume_claim(self, claim_id: str) -> None:
         with main.backend() as client:
             response = client.get(f"/api/agent/claims/{claim_id}/resume")
             if response.is_error:
                 raise HTTPException(response.status_code, response.json()["detail"])
-        self.claim_workers.submit(self.run_standalone, claim_id, handler_resume=True)
+        self.wake_claim(claim_id)
 
-    def run_standalone(self, claim_id: str, *, handler_resume: bool = False) -> None:
+    def run_standalone(self, claim_id: str) -> None:
         try:
-            with self.claim_lock(claim_id):
-                self.run_claim(claim_id, None)
+            self.run_claim(claim_id, None)
         except Exception:
             logger.exception("Claim %s remains available for recovery.", claim_id)
-        finally:
-            if not handler_resume:
-                with self.lock:
-                    self.scheduled.remove(claim_id)
-
-    def claim_lock(self, claim_id: str) -> LockType:
-        with self.lock:
-            return self.claim_locks.setdefault(claim_id, Lock())
 
     def work_claim(self, claim_id: str, run_id: str) -> None:
-        lock = self.claim_lock(claim_id)
-        if self.stop.is_set() or not lock.acquire(blocking=False):
-            return
-        try:
-            if self.run_claim(claim_id, run_id) == "waiting":
-                self.run_claim(claim_id, run_id)
-        finally:
-            lock.release()
+        if not self.stop.is_set() and self.run_claim(claim_id, run_id) == "waiting":
+            self.run_claim(claim_id, run_id)
 
     def run_claim(self, claim_id: str, run_id: str | None) -> str | None:
         with main.backend() as client:
@@ -254,7 +235,9 @@ class Worker:
             ticket = response.json()
             if ticket is None:
                 return None
-            return self.execute_claim(client, claim_id, run_id, ticket)
+            work_id = ticket["work_id"]
+            with self.heartbeats.track(work_id, f"{path}/lease", {"work_id": work_id}):
+                return self.execute_claim(client, claim_id, run_id, ticket)
 
     def execute_claim(
         self,
@@ -278,14 +261,15 @@ class Worker:
             ).raise_for_status()
 
         failed = False
+        saver = self.saver()
         try:
             main.run(
                 claim_id,
                 thread_id,
                 on_step=activity,
                 saved=main.SavedReview(
-                    self.saver(),
-                    ticket["signoff"],
+                    saver,
+                    None,
                     run_id,
                     work_id,
                     ticket.get("configuration"),
@@ -293,17 +277,33 @@ class Worker:
                     on_event=tool_activity,
                     memory=self.memory,
                     evaluation=ticket.get("evaluation", False),
+                    revision=ticket["revision"],
+                    budget=ticket["budget"],
                 ),
             )
         except dispatcher.TRANSIENT_ERRORS:
+            client.post(f"{path}/release", json={"work_id": work_id}).raise_for_status()
             raise
         except Exception as exc:
             logger.warning("Review %s failed (%s).", thread_id, type(exc).__name__)
             failed = True
         finally:
             client.post(f"/api/agent/work-slices/{work_id}/finish").raise_for_status()
+        checkpoint = saver.get_tuple({"configurable": {"thread_id": thread_id}})
+        paused = bool(
+            checkpoint
+            and any(
+                write[1] == "__interrupt__" for write in checkpoint.pending_writes or []
+            )
+        )
         response = client.post(
-            f"{path}/finish", json={"thread_id": thread_id, "failed": failed}
+            f"{path}/finish",
+            json={
+                "thread_id": thread_id,
+                "failed": failed,
+                "work_id": work_id,
+                "paused": paused,
+            },
         )
         response.raise_for_status()
         return response.json()["status"]
