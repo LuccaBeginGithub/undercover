@@ -3,3 +3,5 @@
 3. Call propose_change with the new instructions, keeping the same model and reasoning level.
 4. Call run_evaluation to test the new version on both sets.
 5. Improve this recipe, so that the next round makes a better change. Look at what happened in this round and in earlier rounds, then call propose_recipe with the new recipe. Keep this as the last step of the new recipe.
+
+The claim agent has get_claim, get_policy, get_claim_history, calculate_payout and record_decision. Its reference tools are lookup_term, describe_fields, get_plan, get_claim_rules, search_reference_data, search_documents and read_section. Customer memory, when enabled, is available for live claims. Evaluation copies use the recorded claim history.

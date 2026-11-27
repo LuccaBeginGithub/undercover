@@ -8,6 +8,7 @@ import {
   statuses,
   type Claim,
   type Handler,
+  type Lookup,
   type Step,
 } from "./claims";
 import { Badge, Notice } from "./Shared";
@@ -32,7 +33,7 @@ function Decision({
   readonly claim: Claim;
   readonly handlers: Handler[];
 }) {
-  const { decision, payment } = claim;
+  const { decision } = claim;
   if (claim.status === "needs_handler")
     return (
       <p>Two reviews ended without a decision. Check the review activity.</p>
@@ -45,46 +46,167 @@ function Decision({
           : "Awaiting review."}
       </p>
     );
-  const handler = handlers.find((h) => h.handler_id === payment?.handler_id);
   return (
     <>
       <p className="outcome">{label(decision.outcome)}</p>
       <p>{decision.reason}</p>
       <p className="citation">{decision.section}</p>
-      {(decision.manual_sections?.length ?? 0) > 0 && (
+      {decision.manual_version && (
         <p className="citation">
-          Claims manual {decision.manual_version} ·{" "}
-          {decision.manual_sections?.join(", ")}
+          Claims manual {decision.manual_version}
+          {decision.manual_sections?.length
+            ? " · " + decision.manual_sections.join(", ")
+            : ""}
         </p>
       )}
-      {decision.calculation && decision.calculation !== decision.reason && (
-        <p>{decision.calculation}</p>
+      <Calculation decision={decision} />
+      {decision.decided_by && (
+        <p className="citation">
+          Decided by {decision.decided_by}
+          {decision.decided_at && " · " + dateTime(decision.decided_at)}
+        </p>
       )}
-      {decision.outcome === "approve" && (
-        <div className="payout">
-          <small>Approved payout</small>
-          <strong>{money(decision.payout)}</strong>
-          {payment ? (
-            <>
-              <p>
-                Simulated payment recorded{handler ? " · " + handler.name : ""}
-              </p>
-              {payment.signed_off_at && (
-                <p>Signed off {dateTime(payment.signed_off_at)}</p>
-              )}
-            </>
-          ) : (
-            <p>
-              {claim.status === "waiting_for_sign_off"
-                ? "Payment held for sign-off"
-                : "Payment pending"}
-            </p>
-          )}
-        </div>
+      {decision.outcome === "approve" ? (
+        <Settlement claim={claim} decision={decision} handlers={handlers} />
+      ) : (
+        <p className="citation">Payout {money(decision.payout)}</p>
       )}
     </>
   );
 }
+
+function Calculation({
+  decision,
+}: {
+  readonly decision: NonNullable<Claim["decision"]>;
+}) {
+  const { calculation, reason } = decision;
+  if (!Array.isArray(calculation)) {
+    return calculation && calculation !== reason ? <p>{calculation}</p> : null;
+  }
+  return (
+    <ul className="calculation" aria-label="Payout calculation">
+      {calculation.map(({ step, amount }, index) => (
+        <li key={index}>
+          <span>{step}</span>
+          <span>{money(amount)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Settlement({
+  claim,
+  decision,
+  handlers,
+}: {
+  readonly claim: Claim;
+  readonly decision: NonNullable<Claim["decision"]>;
+  readonly handlers: Handler[];
+}) {
+  const { payment } = claim;
+  const signer = decision.signed_off_by ?? payment?.handler_id;
+  const handler = handlers.find((item) => item.handler_id === signer);
+  const signedAt = decision.signed_off_at ?? payment?.signed_off_at;
+  return (
+    <div className="payout">
+      <small>Approved payout</small>
+      <strong>{money(decision.payout)}</strong>
+      {payment ? (
+        <>
+          <p>
+            Simulated payment recorded
+            {signer && " · " + (handler?.name ?? signer)}
+          </p>
+          {signedAt && <p>Signed off {dateTime(signedAt)}</p>}
+        </>
+      ) : (
+        <>
+          <p>
+            {claim.status === "waiting_for_sign_off"
+              ? "Payment held for sign-off"
+              : "Payment pending"}
+          </p>
+          {decision.hold_reason && <p>{decision.hold_reason}</p>}
+        </>
+      )}
+    </div>
+  );
+}
+
+function ContextUsed({ activity }: { readonly activity: Step[] }) {
+  const groups = new Map<string, { source: Lookup; items: Set<string> }>();
+  for (const step of activity) {
+    for (const lookup of step.detail?.lookups ?? []) {
+      const group = groups.get(lookup.file);
+      if (group) group.items.add(lookup.item);
+      else
+        groups.set(lookup.file, {
+          source: lookup,
+          items: new Set([lookup.item]),
+        });
+    }
+  }
+  if (!groups.size) return null;
+  return (
+    <section className="panel" aria-labelledby="context-used">
+      <h2 id="context-used">Context used</h2>
+      <ul className="context-sources">
+        {[...groups.values()].map(({ source, items }) => (
+          <li key={source.file}>
+            <strong>{source.file}</strong>
+            <p className="citation">
+              {source.system} · {source.owner} · Reviewed{" "}
+              {date(source.reviewed)}
+            </p>
+            <ul>
+              {[...items].map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+const activityLabels = {
+  tool: "Tool call",
+  lookup: "Context lookup",
+  memory_search: "Memory search",
+  memory_save: "Memory save",
+};
+
+function ActivityStep({ step }: { readonly step: Step }) {
+  const detail = step.detail;
+  const kind = detail?.kind;
+  const tag =
+    kind === "refusal"
+      ? `${label(detail?.source ?? "Tool")} refusal`
+      : kind && activityLabels[kind];
+  return (
+    <li className={kind === "refusal" ? "activity-refusal" : undefined}>
+      <span>
+        {tag && <strong className="activity-type">{tag}</strong>}
+        {step.message}
+        {detail?.main_input && detail.main_input !== step.message && (
+          <span className="activity-input">{detail.main_input}</span>
+        )}
+        {detail?.lookups.length ? (
+          <span className="activity-input">
+            {[...new Set(detail.lookups.map((lookup) => lookup.file))].join(
+              ", ",
+            )}
+          </span>
+        ) : null}
+      </span>
+      <small>{step.recorded_at.slice(11, 19)} UTC</small>
+    </li>
+  );
+}
+
 function claimPollInterval(claim?: Claim) {
   return claim?.status === "in_progress" &&
     claim.decision?.outcome === "approve"
@@ -172,15 +294,13 @@ export function ClaimView({ id }: { readonly id: string }) {
             <Decision claim={claim} handlers={handlers} />
             <ClaimActions claim={claim} busy={busy} act={act} />
           </section>
+          <ContextUsed activity={activity} />
           <section className="panel">
             <h2>Review activity</h2>
             {activity.length ? (
               <ol className="timeline">
-                {activity.map((s) => (
-                  <li key={s.id}>
-                    <span>{s.message}</span>
-                    <small>{s.recorded_at.slice(11, 19)} UTC</small>
-                  </li>
+                {activity.map((step) => (
+                  <ActivityStep key={step.id} step={step} />
                 ))}
               </ol>
             ) : (

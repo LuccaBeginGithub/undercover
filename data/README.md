@@ -5,7 +5,6 @@ The data behind UnderCover Travel Insurance, a fictional insurer. Everything her
 ## The insurer's systems
 
 - `company.json`: company settings, including the $1,000 payout approval limit.
-- `plans.json`: the three plans (Economy, Premium, First) with their limits, waiting periods and deductibles, and the three add-ons.
 - `policies.json`: one policy per trip, with the plan, the add-ons, the purchase date, the trip and the travelers.
 - `customers.json`: contact details and claim history, with the date and a one line summary of each earlier claim. This is personal data.
 - `handlers.json`: the claims handlers, their sign-in emails and authority to sign off payouts.
@@ -13,10 +12,12 @@ The data behind UnderCover Travel Insurance, a fictional insurer. Everything her
 - `models.json`: reasoning efforts and rates used to estimate costs for the configured claim model. DeepSeek rates follow the [OpenRouter model listing](https://openrouter.ai/deepseek/deepseek-v4.1-flash-1017).
 - `claims.json`: the claims queue, twenty-five claims. Each has the customer's story, the items claimed and the supporting documents as text.
 
-## The documents
+## Governance reference files
 
-- `policy_wording.md`: the contract with the customer. Short enough to fit in a prompt.
-- `claims_manual.md`: the internal handling manual. Longer, and it holds rules the wording does not, such as the third claim in 12 months, losses to wild animals and meals without receipts.
+- `context/plans.yaml`: the plan limits, waiting periods, deductibles and add-ons used to seed PostgreSQL or SQLite.
+- `context/policy_wording.md`: the contract with the customer.
+- `context/claims_manual.md`: the internal rules for claims, including repeat claims, losses to wild animals, meals without receipts and decision recording.
+- `context/` also holds the glossary, data dictionary, claim rules and reference data. FastMCP serves these files with provenance. The app keeps versioned copies of the wording and manual for instructions and decision records.
 
 ## The evaluation set
 

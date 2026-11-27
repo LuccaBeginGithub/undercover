@@ -70,7 +70,7 @@ class ClaimRoute:
     ):
         visible = prefix + name if self.gateway else name
         target = (
-            self.claim_id
+            self.claim_input(arguments)
             if prefix == APP_PREFIX
             else " ".join(map(str, arguments.values()))
         )
@@ -105,6 +105,16 @@ class ClaimRoute:
                 )
             )
             raise
+
+    def claim_input(self, arguments: dict) -> str:
+        details = [self.claim_id]
+        details.extend(
+            str(arguments[key]) for key in ("benefit", "outcome") if key in arguments
+        )
+        details.extend(
+            f"USD {arguments[key]}" for key in ("payout", "amount") if key in arguments
+        )
+        return " · ".join(details)
 
 
 def context_entries(name: str, query: str, result: dict) -> list[Lookup]:

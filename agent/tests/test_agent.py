@@ -2,15 +2,38 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage
 from langchain_core.tracers.context import collect_runs
 
-from agent import main
+from agent import main, tracing
 from backend import store
 from backend.main import app
 from backend.tests.claim_fixture import CalculatingModel
 from undercover_core.service_auth import agent_headers
 from undercover_core.tool_contracts import APP_TOOLS, CONTEXT_TOOLS
+
+
+def test_tracing_is_optional_and_keeps_claim_and_run_identity(monkeypatch):
+    monkeypatch.delenv("LANGFUSE_PUBLIC_KEY", raising=False)
+    monkeypatch.delenv("LANGFUSE_SECRET_KEY", raising=False)
+    untraced = tracing.claim_config("CLM-1005", "review-1", "dispatch-1")
+    assert "callbacks" not in untraced
+    assert untraced.get("configurable") == {"thread_id": "review-1"}
+
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "test-tracing-public")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "test-tracing-secret")
+    callback = BaseCallbackHandler()
+    monkeypatch.setattr(tracing, "CallbackHandler", lambda: callback)
+    traced = tracing.claim_config("CLM-1005", "review-1", "dispatch-1")
+    assert traced.get("callbacks") == [callback]
+    assert traced.get("metadata") == {
+        "langfuse_session_id": "CLM-1005-review-1",
+        "langfuse_tags": ["dispatch-1"],
+    }
+    assert tracing.claim_config("CLM-1006", "review-2").get("metadata") == {
+        "langfuse_session_id": "CLM-1006-review-2",
+    }
 
 
 class StubModel(CalculatingModel):

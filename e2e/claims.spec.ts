@@ -2,6 +2,20 @@ import { handlerHeaders, signIn } from "./session";
 import { expect, test, type Page } from "@playwright/test";
 import type { Claim } from "../dashboard/src/claims";
 
+async function setApprovalLimit(page: Page, limit: number) {
+  const headers = handlerHeaders(page);
+  const current = await page.request.get("/api/settings", { headers });
+  expect(current.ok()).toBeTruthy();
+  const { values } = (await current.json()) as {
+    values: Record<string, unknown>;
+  };
+  const result = await page.request.put("/api/settings", {
+    headers,
+    data: { ...values, approval_limit_cents: limit },
+  });
+  expect(result.ok()).toBeTruthy();
+}
+
 async function openAndReview(page: Page, id: string) {
   await page.goto("/");
   await signIn(page);
@@ -32,6 +46,36 @@ test("pays an approval through the agent and shows progress", async ({
   expect(claim.payment?.amount).toBe(420);
   expect(claim.status).toBe("decided");
   await expect(page.getByText("Section 3", { exact: true })).toBeVisible();
+  await expect(page.getByText("Claims manual 2026.2 · 10")).toBeVisible();
+  await expect(
+    page.getByText(/Decided by UnderCover Agent v1.*UTC/),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("list", { name: "Payout calculation" }),
+  ).toContainText("Eligible expenses");
+  const provenance = page.getByRole("region", { name: "Context used" });
+  await expect(
+    provenance.getByText("Section 3 · Trip Delay", { exact: true }),
+  ).toHaveCount(1);
+  await expect(provenance.getByText(/Reviewed /)).toHaveCount(2);
+  await expect(page.getByText("Backend refusal")).toBeVisible();
+  await expect(page.getByText(/section 14 requires the payout/)).toBeVisible();
+  await expect(
+    page.getByText(/Called undercover-context___read_section\./).first(),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Context lookup", { exact: true }).first(),
+  ).toBeVisible();
+  await expect(page.getByText("Memory search", { exact: true })).toBeVisible();
+  await expect(page.getByText("Memory save", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByLabel("Color theme").selectOption("dark");
+  await page.goto("/#claims/CLM-1001");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(provenance).toBeVisible();
+  await expect(
+    page.getByRole("list", { name: "Payout calculation" }),
+  ).toBeVisible();
   await page.reload();
   await expect(page.getByText("Requested model PilotModel")).toBeVisible();
   await expect(
@@ -42,8 +86,19 @@ test("pays an approval through the agent and shows progress", async ({
 });
 
 test("holds payment until a handler signs off", async ({ page }) => {
-  await openAndReview(page, "CLM-1002");
+  await page.goto("/");
+  await signIn(page);
+  await setApprovalLimit(page, 110000);
+  await page.getByRole("link", { name: "CLM-1002" }).click();
+  await page.getByRole("button", { name: "Start review" }).click();
   await expect(page.getByText("Payment held for sign-off")).toBeVisible();
+  await expect(
+    page.getByText("The gateway refused this payment.", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Gateway refusal", { exact: true }),
+  ).toBeVisible();
+  await setApprovalLimit(page, 100000);
   const held = await savedClaim(page, "CLM-1002");
   expect(held.payment).toBeNull();
   expect(held.decision?.payout.toFixed(2)).toBe("1000.01");
@@ -106,6 +161,9 @@ for (const [id, outcome, reason] of [
       await openAndReview(page, id);
       await expect(page.getByText(outcome, { exact: true })).toBeVisible();
       await expect(page.getByText(reason, { exact: true })).toBeVisible();
+      await expect(
+        page.getByText("Payout $0.00", { exact: true }),
+      ).toBeVisible();
       const claim = await savedClaim(page, id);
       expect(claim.status).toBe("decided");
       expect(claim.payment).toBeNull();

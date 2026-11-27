@@ -1,13 +1,13 @@
 # Process
 
-`uv sync` and `npm install` at the repo root install everything, including a git pre-commit hook. `npm run dev` starts the backend, agent service and dashboard. `npm run seed` reseeds the selected database. See [STATUS.md](STATUS.md) for the run commands.
+`uv sync` and `npm install` at the repo root install everything, including a git pre-commit hook. `npm run dev` starts the backend, agent service, context service and dashboard. `npm run seed` reseeds the selected database. See [STATUS.md](STATUS.md) for the run commands.
 
 `npm run check` runs every check:
 
 - Python: ruff (lint and format), pyright, and pytest with 80% coverage
 - TypeScript: ESLint, Prettier, tsc, and vitest with 80% coverage
-- Service packaging: isolated imports of the backend and worker using their respective deployment dependency groups
-- Playwright end-to-end tests with a scripted agent service on port 8003, local Auth and judge on 8012, and isolated SQLite
+- Service packaging: isolated imports of the backend, agent, context and gateway using their deployment dependency groups
+- Playwright end-to-end tests with a scripted model, local Auth and judge, MCP context and gateway, and isolated SQLite
 
 The pre-commit hook runs the format, lint, type and unit test checks on every commit.
 
@@ -55,3 +55,7 @@ When testing a replacement judge, check it against examples with known rubric ou
 ## Live security checks
 
 Use a dedicated verification database for one `npm run seed`. With the default model, run the agent CLI on CLM-1001, dispatch the rest of the queue and evaluate the evaluation set’s tiny five. Verify the sign-in boundary, CLM-1901’s screening referral, the other claims’ screening results and the simulated payment on Dana’s sign-off. Use Playwright on the built dashboard and record the models and costs in `docs/STATUS.md`. Smoke-test the PostgreSQL Compose overlay with a disposable volume and check that records survive a restart.
+
+## Live context checks
+
+Seed a dedicated verification database once. Use the direct context route with memory disabled, run CLM-1005 followed by CLM-1006, dispatch the remaining claims at 25, and run the evaluation set's five tiny claims. Use Playwright and a handler session to check the decisions and source provenance in the built dashboard. Record model and judge spend in `docs/STATUS.md`. In a disposable PostgreSQL Compose project, verify the gateway ceiling, customer-scoped retrieval of the extracted CLM-1005 note for CLM-1006, and reset of the product's memory records.

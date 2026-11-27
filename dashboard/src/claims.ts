@@ -75,7 +75,12 @@ export interface Claim extends Omit<
     section: string;
     manual_version?: string;
     manual_sections?: number[];
-    calculation?: string;
+    calculation?: { step: string; amount: number }[] | string | null;
+    decided_by?: string | null;
+    decided_at?: string | null;
+    signed_off_by?: string | null;
+    signed_off_at?: string | null;
+    hold_reason?: string;
   } | null;
   payment: {
     amount: number;
@@ -88,6 +93,20 @@ export interface Step {
   id: number;
   recorded_at: string;
   message: string;
+  detail?: {
+    kind: "tool" | "lookup" | "refusal" | "memory_search" | "memory_save";
+    name: string;
+    main_input: string;
+    source: "backend" | "gateway" | "context" | "memory" | null;
+    lookups: Lookup[];
+  } | null;
+}
+export interface Lookup {
+  file: string;
+  system: string;
+  owner: string;
+  reviewed: string;
+  item: string;
 }
 export interface Handler {
   handler_id: string;

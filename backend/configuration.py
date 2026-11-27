@@ -14,6 +14,12 @@ from undercover_core.model_choice import DEFAULT_MODEL, free_model, select_model
 
 FILES = Path(__file__).resolve().parent
 Nonnegative = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+TOOL_GUIDANCE = """Use get_claim, get_policy and get_claim_history for this review.
+Find reference sections with search_documents and read_section. Use lookup_term,
+describe_fields, get_plan, get_claim_rules and search_reference_data as needed.
+An approval must match the most recent calculate_payout result. The backend
+attaches the calculation. When search_memory is available, treat its notes as
+background. Use get_claim_history to apply the manual's repeat-claim rule."""
 
 
 class Measures(BaseModel):
@@ -105,7 +111,9 @@ def for_run(db: Connection, run_id: str | None) -> dict:
     record = version(db, schema.config_versions, number) if number else current(db)
     return {
         **record,
-        "instructions": references.with_documents(db, record["instructions"]),
+        "instructions": references.with_documents(
+            db, f"{record['instructions'].strip()}\n\n{TOOL_GUIDANCE}"
+        ),
     }
 
 

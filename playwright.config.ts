@@ -30,13 +30,28 @@ export default defineConfig({
       reuseExistingServer: false,
     },
     {
+      command: "uv run -m uvicorn gateway.server:app --port 8014",
+      env: {
+        UNDERCOVER_API_URL: apiURL,
+        UNDERCOVER_API_KEY: "offline-undercover-agent-fixture-key",
+        UNDERCOVER_CONTEXT: "http://127.0.0.1:8013/mcp",
+        UNDERCOVER_CONTEXT_KEY: "",
+        UNDERCOVER_GATEWAY_KEY: "offline-undercover-gateway-fixture-key",
+        UNDERCOVER_GATEWAY_CONTEXT_KEY:
+          "offline-context-only-gateway-fixture-key",
+      },
+      url: "http://127.0.0.1:8014/health",
+      reuseExistingServer: false,
+    },
+    {
       command: "uv run -m e2e.pilot_server --agent --port 8003",
       env: {
         PILOT_TEST_DELAY: "0.4",
         UNDERCOVER_API_URL: apiURL,
         UNDERCOVER_CONTEXT: "http://127.0.0.1:8013/mcp",
         UNDERCOVER_CONTEXT_KEY: "",
-        UNDERCOVER_GATEWAY_URL: "",
+        UNDERCOVER_GATEWAY_URL: "http://127.0.0.1:8014/mcp",
+        UNDERCOVER_GATEWAY_KEY: "offline-undercover-gateway-fixture-key",
       },
       url: "http://127.0.0.1:8003/health",
       reuseExistingServer: false,

@@ -441,6 +441,51 @@ small {
 .timeline small {
   font-size: 11px;
 }
+.activity-type,
+.activity-input {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+.activity-refusal {
+  background: var(--wash);
+  border-radius: 6px;
+}
+.timeline .activity-refusal:before {
+  left: 5px;
+  border: 1px solid var(--ink);
+  background: transparent;
+}
+.activity-refusal .activity-type {
+  color: var(--ink);
+}
+.context-sources,
+.calculation {
+  list-style: none;
+  padding: 0;
+}
+.context-sources > li + li {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+.context-sources p {
+  margin: 2px 0 4px;
+}
+.context-sources ul {
+  padding-inline-start: 18px;
+}
+.calculation li {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.calculation li span:last-child {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .panel p:last-child {
   margin-bottom: 0;
 }

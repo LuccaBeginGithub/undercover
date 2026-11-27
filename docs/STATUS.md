@@ -28,7 +28,7 @@ Use the Supabase session pooler URI in `DATABASE_URL` for the `undercover` schem
 
 ## Run with Docker Compose
 
-Set the Supabase public build variables, `UNDERCOVER_API_KEY` and `OPENROUTER_API_KEY` in `.env`. With an existing PostgreSQL or Supabase session-pooler `DATABASE_URL`, start the backend, built dashboard and agent.
+Set the Supabase public build variables, `UNDERCOVER_API_KEY`, `OPENROUTER_API_KEY`, `UNDERCOVER_CONTEXT_KEY`, `UNDERCOVER_GATEWAY_KEY` and `UNDERCOVER_GATEWAY_CONTEXT_KEY` in `.env`. With an existing PostgreSQL or Supabase session-pooler `DATABASE_URL`, start the backend, built dashboard, agent, gateway and context service.
 
 ```sh
 docker compose up --build -d --wait
@@ -181,7 +181,23 @@ Qwen regrading cost $0.040993. An earlier DeepSeek V4 Pro pilot cost $0.081280 a
 Dana signed in against hosted Supabase and opened the first v3 held-out evaluation. The dashboard displayed Qwen3.7 Plus and all 25 letter grades in the light and dark themes.
 
 The full offline suite passed in a temporary copy without an `.env` file. It ran 77 Python tests, 12 dashboard tests and nine Playwright tests against isolated SQLite and local service stand-ins.
-### Context decision records
+
+### Context verification
 
 Approvals use the matching backend calculation from the active review thread. The claim keeps its saved calculation, wording and manual citations, manual version, UTC decision time, configuration version and any later sign-off. Existing decision records keep their original calculation text and manual version.
 
+The live suite used a single seed in a disposable SQLite database, direct FastMCP calls, real Supabase Auth and `deepseek/deepseek-v4.1-flash-1017` with memory disabled. Dana opened CLM-1005 and CLM-1006 in the built dashboard through Playwright in light and dark themes. Both pages showed tool activity, file provenance and calculation lines. CLM-1001 recorded a $420.00 approval and three calculation lines during dispatch.
+
+| Live check | Result | Recorded model cost |
+| --- | --- | ---: |
+| CLM-1005 | Approved and paid $243.00 | $0.003396 |
+| CLM-1006 | Approved and paid $425.00 | $0.009100 |
+| Dispatch at 25 | 21 decided, 3 waiting for sign-off | $0.063187 |
+| Tiny evaluation | Five decisions and five Qwen3.7 Plus grades | $0.011260 |
+| **Total** | | **$0.086943** |
+
+The totals include $0.006201 for screening and $0.001333 for evaluation judging. The five-claim evaluation was restarted on the same seed after the verification script polled before the run was registered. The separate Compose memory extraction call was outside the claim cost ledger.
+
+In a disposable PostgreSQL Compose project, the gateway refused $1,000.01. With memory enabled, the configured model extracted CLM-1005's note, which CLM-1006 could retrieve. Reopening the store preserved pending extraction, replay kept one copy of the note, and pilot reset cleared only the product's memory. The browser suite also exercises the gateway hold and senior sign-off.
+
+The tracing test verifies claim session IDs, run tags and operation without Langfuse credentials. Langfuse v2 returned the expected session and run tag for a live evaluation. The individual and dispatch samples were unavailable in the hosted records.

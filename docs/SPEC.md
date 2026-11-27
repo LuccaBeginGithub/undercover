@@ -11,9 +11,12 @@ UnderCover sells travel insurance on three plans: Economy, Premium and First. Ou
 We want an AI agent, the UnderCover Agent, to work the queue the way a handler does. For each claim it should:
 
 - read the claim, the customer's policy and claim history, and the relevant sections of the policy wording and claims manual
+- use the read-only context layer for definitions, record fields, plans, claim rules and reference data
 - approve, decline or refer the claim
 - calculate the payout with UnderCover's payout rules when it approves
 - explain the decision in two or three sentences and record the relevant wording and manual references
+
+When customer memory is enabled, the agent can look up notes from the same customer's earlier claims. It saves the permitted claim details and decision for background extraction after its work ends. Customer stories, supporting documents and medical details stay on the claim. The agent keeps evaluation copies and security referrals out of memory. It uses the claim history in our records to apply the repeat-claim rule.
 
 Handlers choose how many claim agents to run at once and start a dispatch. The dispatcher works eligible claims oldest submitted first. A stopped review resumes on its saved attempt the next time it is dispatched. Rate limits and timeouts retry from the last saved step. Other failures get a fresh attempt, and a second failed attempt leaves the claim for a handler.
 
@@ -33,8 +36,8 @@ The improver proposes versioned changes to the claim agent's instructions, model
 
 - The queue shows which claims are waiting, in progress, waiting for sign-off, decided or left for a handler.
 - Each dispatch's claims, outcomes, payouts awaiting sign-off, model cost and working time.
-- Each claim in full, with the agent's decision and its reasons.
-- The agent's steps as it works, including which wording and manual sections it read.
+- Each claim in full, with the decision, reason, citations, manual version, maker, UTC time, payout calculation and any later sign-off.
+- The agent's tool calls, context sources, memory activity and refusals. The Context used panel groups lookups by source file and shows its owner, system and review date.
 - The claim agent's current configuration, earlier versions and their differences.
 - Improvement rounds with proposal reviews, held-out results, verdicts and spending.
 - The platform's settings, including approval limits and the objectives for improvement.
@@ -43,7 +46,8 @@ The improver proposes versioned changes to the claim agent's instructions, model
 ## Rules
 
 - A payout over the approval limit in effect when the decision was made needs a senior handler's sign-off. The initial limit is $1,000. The agent can approve such a claim, but the payment waits until a handler signs off. The system must block the payment until then, even if the agent tries to pay.
-- The agent authenticates to the backend with a service key. Handler actions require their own verified session and the appropriate role. The agent's tools have a separate API description with eight operations.
+- The agent authenticates to the backend with a service key. Handler actions require their own verified session and the appropriate role. Six backend tool operations have a separate API description. The gateway uses scoped service credentials and applies a fixed $1,000 ceiling to agent payments.
+- Claims manual section 14 governs the decision record. An approval must match the latest saved payout calculation from the current review. Declines and referrals carry zero payout.
 - A security model screens all customer-submitted claim evidence before the claim model reads it. Text that tries to instruct the handler sends the claim to a handler with the screening reason and zero payout. An unreadable or failed screen keeps the evidence from the claim model.
 - The policy wording is the contract. The claims manual governs how UnderCover interprets it, checks evidence and handles exceptions.
 - Handler decisions in `data/evals/` are used for scoring and grading. The claim agent sees only claim evidence. The improver can read handler decisions and reasons from the evaluation set and aggregate scores from the held-out set.
@@ -51,7 +55,7 @@ The improver proposes versioned changes to the claim agent's instructions, model
 
 ## Our records
 
-Everything is in `data/`, described in `data/README.md`: the claims queue, the policies, the customers, the plans, the handlers, the policy wording and the claims manual. The held-out claims in `data/evals/` are for evaluations and stay out of the queue.
+The files in `data/` describe the claims queue, policies, customers and handlers. The governance files in `context/` provide the plans, policy wording, claims manual and other read-only reference material. The held-out claims in `data/evals/` are for evaluations and stay out of the queue. See [Seed data](../data/README.md).
 
 ## Not for now
 
