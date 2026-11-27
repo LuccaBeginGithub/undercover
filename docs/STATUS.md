@@ -201,3 +201,5 @@ The totals include $0.006201 for screening and $0.001333 for evaluation judging.
 In a disposable PostgreSQL Compose project, the gateway refused $1,000.01. With memory enabled, the configured model extracted CLM-1005's note, which CLM-1006 could retrieve. Reopening the store preserved pending extraction, replay kept one copy of the note, and pilot reset cleared only the product's memory. The browser suite also exercises the gateway hold and senior sign-off.
 
 The tracing test verifies claim session IDs, run tags and operation without Langfuse credentials. Langfuse v2 returned the expected session and run tag for a live evaluation. The individual and dispatch samples were unavailable in the hosted records.
+
+The gateway reuses separate HTTP connections to the backend and FastMCP services. After a local dispatch test timed out, the suite passed with connection reuse in a temporary copy without an `.env` file. It ran 110 Python tests, 13 dashboard tests, four isolated service import checks and nine Playwright tests.

@@ -79,12 +79,23 @@ class McpRemote:
     key: str = ""
     source: Source = "context"
 
-    async def result(self, tool: str, arguments: dict) -> CallToolResult:
-        headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
+    def headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.key}"} if self.key else {}
+
+    async def result(
+        self, tool: str, arguments: dict, *, client: httpx.AsyncClient | None = None
+    ) -> CallToolResult:
+        if client is not None:
+            return await self.request(tool, arguments, client)
+        async with httpx.AsyncClient(headers=self.headers(), timeout=TIMEOUT) as owned:
+            return await self.request(tool, arguments, owned)
+
+    async def request(
+        self, tool: str, arguments: dict, client: httpx.AsyncClient
+    ) -> CallToolResult:
         async with (
             asyncio.timeout(TIMEOUT),
-            httpx.AsyncClient(headers=headers, timeout=TIMEOUT) as http,
-            streamable_http_client(self.url, http_client=http) as (reader, writer, _),
+            streamable_http_client(self.url, http_client=client) as (reader, writer, _),
             ClientSession(reader, writer) as session,
         ):
             await session.initialize()

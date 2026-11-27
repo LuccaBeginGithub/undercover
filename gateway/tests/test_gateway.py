@@ -17,6 +17,7 @@ def test_mcp_scopes_and_payment_policy(monkeypatch):
     monkeypatch.setenv("UNDERCOVER_API_KEY", "backend-test")
     monkeypatch.setenv("UNDERCOVER_API_URL", "http://backend")
     requests = []
+    clients = []
     client_class = httpx.AsyncClient
 
     def upstream(request):
@@ -24,7 +25,9 @@ def test_mcp_scopes_and_payment_policy(monkeypatch):
         return httpx.Response(409, json={"detail": "Payment must match the approval."})
 
     def app_client(**kwargs):
-        return client_class(**kwargs, transport=httpx.MockTransport(upstream))
+        client = client_class(**kwargs, transport=httpx.MockTransport(upstream))
+        clients.append(client)
+        return client
 
     monkeypatch.setattr(server.httpx, "AsyncClient", app_client)
 
@@ -72,5 +75,7 @@ def test_mcp_scopes_and_payment_policy(monkeypatch):
                     with pytest.raises(ToolRefusal, match="outside"):
                         result_value(denial, "gateway")
             assert len(requests) == 1
+        assert len(clients) == 2
+        assert all(client.is_closed for client in clients)
 
     asyncio.run(verify())

@@ -3,6 +3,7 @@
 import logging
 import os
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal
 
@@ -88,40 +89,46 @@ def enforce_payment(arguments: dict) -> None:
         )
 
 
-async def call_app(operation: str, arguments: dict) -> CallToolResult:
+@dataclass(frozen=True)
+class Upstreams:
+    backend: httpx.AsyncClient
+    context_http: httpx.AsyncClient
+    context: McpRemote
+
+
+async def call_app(
+    operation: str, arguments: dict, backend: httpx.AsyncClient
+) -> CallToolResult:
     if operation == "pay_claim":
         enforce_payment(arguments)
     spec = APP_TOOLS[operation]
     path, body = spec.request(arguments)
-    url = os.getenv("UNDERCOVER_API_URL", "http://127.0.0.1:8000").rstrip("/")
-    async with httpx.AsyncClient(base_url=url, timeout=TIMEOUT) as client:
-        response = await client.request(
-            spec.method,
-            path,
-            json=body or None,
-            headers=agent_headers(),
-        )
+    response = await backend.request(
+        spec.method, path, json=body or None, headers=agent_headers()
+    )
     return success(backend_value(response))
 
 
-async def call_context(operation: str, arguments: dict) -> CallToolResult:
+async def call_context(
+    operation: str, arguments: dict, upstreams: Upstreams
+) -> CallToolResult:
     values = CONTEXT_TOOLS[operation].inputs.model_validate(arguments)
-    remote = McpRemote(
-        os.getenv("UNDERCOVER_CONTEXT", CONTEXT_URL),
-        os.getenv("UNDERCOVER_CONTEXT_KEY", ""),
+    return await upstreams.context.result(
+        operation, values.model_dump(mode="json"), client=upstreams.context_http
     )
-    return await remote.result(operation, values.model_dump(mode="json"))
 
 
-async def route_tool(principal: Role | None, name: str, args: dict) -> CallToolResult:
+async def route_tool(
+    principal: Role | None, name: str, args: dict, upstreams: Upstreams
+) -> CallToolResult:
     if name.startswith(CONTEXT_PREFIX) and principal:
         operation = name.removeprefix(CONTEXT_PREFIX)
         if operation in CONTEXT_TOOLS:
-            return await call_context(operation, args)
+            return await call_context(operation, args, upstreams)
     if name.startswith(APP_PREFIX) and principal == "claim":
         operation = name.removeprefix(APP_PREFIX)
         if operation in APP_TOOLS:
-            return await call_app(operation, args)
+            return await call_app(operation, args, upstreams.backend)
     raise ToolRefusal(
         "gateway", "This tool is outside the credential's scope.", "scope"
     )
@@ -134,18 +141,23 @@ async def health(_request: Request) -> Response:
 def create_app() -> Starlette:
     server = Server("UnderCover tool gateway")
 
-    def principal() -> Role | None:
+    def gateway_request() -> Request:
         request = server.request_context.request
-        return role(request) if isinstance(request, Request) else None
+        if not isinstance(request, Request):
+            raise ToolRefusal("gateway", "Gateway credentials required.", "scope")
+        return request
 
     @server.list_tools()
     async def list_tools() -> list[Tool]:
-        return list_for(principal())
+        return list_for(role(gateway_request()))
 
     @server.call_tool(validate_input=False)
     async def call_tool(name: str, arguments: dict) -> CallToolResult:
         try:
-            return await route_tool(principal(), name, arguments)
+            request = gateway_request()
+            return await route_tool(
+                role(request), name, arguments, request.app.state.upstreams
+            )
         except ToolRefusal as error:
             return refused(error)
         except ValidationError:
@@ -164,8 +176,20 @@ def create_app() -> Starlette:
     )
 
     @asynccontextmanager
-    async def lifespan(_app: Starlette):
-        async with manager.run():
+    async def lifespan(app: Starlette):
+        api = os.getenv("UNDERCOVER_API_URL", "http://127.0.0.1:8000").rstrip("/")
+        context = McpRemote(
+            os.getenv("UNDERCOVER_CONTEXT", CONTEXT_URL),
+            os.getenv("UNDERCOVER_CONTEXT_KEY", ""),
+        )
+        async with (
+            httpx.AsyncClient(base_url=api, timeout=TIMEOUT) as backend,
+            httpx.AsyncClient(
+                headers=context.headers(), timeout=TIMEOUT
+            ) as context_http,
+            manager.run(),
+        ):
+            app.state.upstreams = Upstreams(backend, context_http, context)
             yield
 
     return Starlette(
