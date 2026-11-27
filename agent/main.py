@@ -11,9 +11,9 @@ from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from pydantic import SecretStr
 
-from agent import checkpoints, graph
-from agent.model_choice import DEFAULT_MODEL, select_model
+from agent import checkpoints, graph, screening
 from agent.tracing import claim_config
+from undercover_core.model_choice import DEFAULT_MODEL, select_model
 from undercover_core.service_auth import attach_agent_key
 
 BACKEND_URL = "http://127.0.0.1:8000"
@@ -50,18 +50,44 @@ def model(
 ) -> ChatOpenAI:
     """Return the configured OpenRouter model or the default at low effort."""
     name, effort = model_settings()
-    effort = effort_override if name == DEFAULT_MODEL and effort_override else effort
+    effort = effort_override or effort
+    return openrouter_model(
+        name,
+        effort if effort != "default" else None,
+        parallel_tool_calls=parallel_tool_calls,
+    )
+
+
+def openrouter_model(
+    name: str,
+    effort: str | None,
+    *,
+    parallel_tool_calls: bool | None = None,
+    require_parameters: bool = False,
+) -> ChatOpenAI:
     return ChatOpenAI(
         model=name,
         base_url=OPENROUTER_BASE_URL,
         api_key=SecretStr(os.environ["OPENROUTER_API_KEY"]),
-        reasoning_effort=effort if effort != "default" else None,
+        reasoning_effort=effort,
         timeout=120,
         max_retries=0,
-        model_kwargs={}
-        if parallel_tool_calls is None
-        else {"parallel_tool_calls": parallel_tool_calls},
+        model_kwargs=(
+            {}
+            if parallel_tool_calls is None
+            else {"parallel_tool_calls": parallel_tool_calls}
+        ),
+        extra_body={"provider": {"require_parameters": True}}
+        if require_parameters
+        else None,
     )
+
+
+def screening_model() -> screening.Check:
+    model = openrouter_model(
+        select_model(MODEL_ENV_PATH), None, require_parameters=True
+    )
+    return screening.structured_check(model)
 
 
 def claim_model(saved: SavedReview | None) -> BaseChatModel:
@@ -84,7 +110,11 @@ def run(
     """Start or resume the saved graph for one claim attempt."""
     with backend() as client:
         review = graph.ClaimReview(
-            client, claim_id, thread_id, llm or claim_model(saved), on_step
+            client,
+            claim_id,
+            llm or claim_model(saved),
+            on_step,
+            screening_model,
         )
         config = claim_config(claim_id, thread_id, saved.run_id if saved else None)
         if saved and saved.configuration:

@@ -44,14 +44,29 @@ def start(db: Connection, claim_id: str, thread_id: str, run_id: str | None) -> 
 @router.put("/{work_id}/calls/{number}", operation_id="record_model_usage")
 def record_usage(work_id: str, number: int, usage: Usage) -> dict:
     """Record usage reported for one reserved model call."""
+    return save_usage(work_id, number, usage, kind="claim")
+
+
+@router.put(
+    "/{work_id}/screening-calls/{number}", operation_id="record_screening_usage"
+)
+def record_screening_usage(work_id: str, number: int, usage: Usage) -> dict:
+    """Record usage or an unavailable response for one screening call."""
+    return save_usage(work_id, number, usage, kind="screening")
+
+
+def save_usage(work_id: str, number: int, usage: Usage, *, kind: str) -> dict:
     work = schema.work_slices
     with store.database(write=True, serialized=False) as db:
         thread = db.scalar(select(work.c.thread_id).where(work.c.id == work_id))
         if thread is None:
             raise HTTPException(404, "Work segment not found.")
         db.execute(
-            text("""INSERT INTO claim_model_usage
-            VALUES (:thread, :number, :work, :input, :output, :total, :cost)
+            text("""INSERT INTO claim_model_usage (
+                thread_id, call_number, work_id, input_tokens, output_tokens,
+                total_tokens, cost, kind
+            )
+            VALUES (:thread, :number, :work, :input, :output, :total, :cost, :kind)
             ON CONFLICT (thread_id, call_number) DO NOTHING"""),
             dict(
                 thread=thread,
@@ -61,6 +76,7 @@ def record_usage(work_id: str, number: int, usage: Usage) -> dict:
                 output=usage.output_tokens,
                 total=usage.total_tokens,
                 cost=str(usage.cost) if usage.cost is not None else None,
+                kind=kind,
             ),
         )
         db.execute(

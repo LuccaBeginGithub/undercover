@@ -8,8 +8,8 @@ from decimal import Decimal
 from dotenv import load_dotenv
 from sqlalchemy import Connection, select
 
-from agent.model_choice import free_model
 from backend import evaluations, judge, round_store, runs, schema, store
+from undercover_core.model_choice import free_model
 
 
 def require_idle(db: Connection) -> None:

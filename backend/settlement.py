@@ -14,8 +14,12 @@ from backend.auth import Senior
 from undercover_core.service_auth import require_agent
 
 router = APIRouter(prefix="/api/claims/{claim_id}")
+screening_router = APIRouter(
+    prefix="/api/agent/claims/{claim_id}", dependencies=[Depends(require_agent)]
+)
 Money = Annotated[Decimal, Field(ge=0, decimal_places=2, max_digits=14)]
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+AGENT_MAKER = "UnderCover Agent"
 
 
 class Decision(BaseModel):
@@ -38,6 +42,10 @@ class Payment(BaseModel):
 class AgentDecision(Decision):
     manual_sections: list[int]
     calculation: Text
+
+
+class ScreeningReferral(BaseModel):
+    reason: Text
 
 
 def set_status(db: Connection, claim_id: str, status: str):
@@ -66,31 +74,54 @@ def record_agent_decision(claim_id: str, decision: AgentDecision) -> dict:
     return save_decision(claim_id, decision)
 
 
-def same_decision(saved: dict, incoming: Decision) -> bool:
-    common = (
+@screening_router.post("/screening-referral", operation_id="record_screening_referral")
+def screening_referral(claim_id: str, referral: ScreeningReferral) -> dict:
+    """Refer an active claim to a handler after the security check."""
+    return save_decision(
+        claim_id,
+        Decision(
+            outcome="refer",
+            payout=Decimal(0),
+            reason=referral.reason,
+            section="Security check",
+        ),
+        maker="Security check",
+    )
+
+
+def same_decision(saved: dict, incoming: Decision, maker: str) -> bool:
+    if not (
         saved["outcome"] == incoming.outcome
         and Decimal(str(saved["payout"])) == incoming.payout
         and saved["reason"] == incoming.reason
         and saved["section"] == incoming.section
-    )
+    ):
+        return False
+    if maker != AGENT_MAKER:
+        return saved.get("decided_by") == maker
     if isinstance(incoming, AgentDecision):
-        return (
-            common
-            and saved.get("calculation") == incoming.calculation
-            and saved.get("manual_sections")
-            == list(dict.fromkeys(incoming.manual_sections))
-        )
-    return common and "calculation" not in saved
+        return saved.get("calculation") == incoming.calculation and saved.get(
+            "manual_sections"
+        ) == list(dict.fromkeys(incoming.manual_sections))
+    return "calculation" not in saved
 
 
-def save_references(db: Connection, claim_id: str, decision: AgentDecision) -> None:
+def save_references(
+    db: Connection,
+    claim_id: str,
+    decision: Decision,
+    maker: str,
+) -> None:
+    cited = decision.manual_sections if isinstance(decision, AgentDecision) else []
     db.execute(
         schema.decision_references.insert().values(
             claim_id=claim_id,
             manual_version=references.version(references.manual()),
-            manual_sections=json.dumps(list(dict.fromkeys(decision.manual_sections))),
-            calculation=decision.calculation,
-            decided_by="UnderCover Agent",
+            manual_sections=json.dumps(list(dict.fromkeys(cited))),
+            calculation=decision.calculation
+            if isinstance(decision, AgentDecision)
+            else "",
+            decided_by=maker,
         )
     )
 
@@ -103,11 +134,13 @@ def approval_status(db: Connection, cents: int) -> str:
     )
 
 
-def save_decision(claim_id: str, decision: Decision) -> dict:
+def save_decision(
+    claim_id: str, decision: Decision, *, maker: str = AGENT_MAKER
+) -> dict:
     with store.database(write=True, claim_id=claim_id) as db:
         current = store.detail(db, claim_id)
         if saved := current["decision"]:
-            if same_decision(saved, decision):
+            if same_decision(saved, decision, maker):
                 return current
             raise HTTPException(409, "The saved decision is final.")
         if current["status"] != "in_progress":
@@ -122,8 +155,8 @@ def save_decision(claim_id: str, decision: Decision) -> dict:
                 section=decision.section,
             )
         )
-        if isinstance(decision, AgentDecision):
-            save_references(db, claim_id, decision)
+        if isinstance(decision, AgentDecision) or maker != AGENT_MAKER:
+            save_references(db, claim_id, decision, maker)
         status = (
             approval_status(db, cents) if decision.outcome == "approve" else "decided"
         )

@@ -172,15 +172,22 @@ def test_model_name(monkeypatch, tmp_path):
     monkeypatch.delenv("PYTHON_DOTENV_DISABLED")
     model_env = tmp_path / ".env"
     monkeypatch.setattr(main, "MODEL_ENV_PATH", model_env)
+    assert main.model().model_name == "shell-model"
+    monkeypatch.delenv("MODEL_NAME")
     default = main.model()
     assert default.model_name == "deepseek/deepseek-v4.1-flash-1017"
     assert default.reasoning_effort == "low"
     assert default.openai_api_base == main.OPENROUTER_BASE_URL
     model_env.write_text('MODEL_NAME="  "\n', encoding="utf-8")
     assert main.model().model_name == default.model_name
-    model_env.write_text("MODEL_NAME=openrouter/free\n", encoding="utf-8")
-    assert main.model().model_name == "openrouter/free"
+    monkeypatch.setenv("MODEL_NAME", "shell-model")
+    model_env.write_text("MODEL_NAME=example/explicit:free\n", encoding="utf-8")
+    assert main.model().model_name == "example/explicit:free"
     assert main.model().reasoning_effort is None
+    for disallowed in ("openai/gpt-6-luna", "openrouter/free", "openrouter/auto"):
+        model_env.write_text(f"MODEL_NAME={disallowed}\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="explicit non-GPT"):
+            main.model()
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
     assert main.model().model_name == default.model_name
 

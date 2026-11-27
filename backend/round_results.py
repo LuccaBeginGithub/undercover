@@ -5,8 +5,8 @@ from decimal import Decimal
 from fastapi import HTTPException
 from sqlalchemy import Connection, func, select
 
-from agent.model_choice import select_model
 from backend import configuration, evaluation_costs, round_store, schema, version_scores
+from undercover_core.model_choice import select_model
 
 
 def status(db: Connection, record: dict) -> dict:

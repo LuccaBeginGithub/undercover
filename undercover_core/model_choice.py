@@ -12,8 +12,19 @@ ENV_PATH = Path(__file__).resolve().parents[1] / ".env"
 def select_model(path: Path = ENV_PATH) -> str:
     if os.getenv("PYTHON_DOTENV_DISABLED") == "1":
         return DEFAULT_MODEL
-    value = dotenv_values(path, interpolate=False).get("MODEL_NAME")
-    return (value or "").strip() or DEFAULT_MODEL
+    value = (
+        dotenv_values(path, interpolate=False).get("MODEL_NAME")
+        if path.is_file()
+        else os.getenv("MODEL_NAME")
+    )
+    return explicit_model((value or "").strip() or DEFAULT_MODEL)
+
+
+def explicit_model(name: str) -> str:
+    slug = name.casefold()
+    if "gpt" in slug or slug in {"openrouter/auto", "openrouter/free"}:
+        raise ValueError("UnderCover requires an explicit non-GPT model.")
+    return name
 
 
 def free_model(name: str) -> bool:

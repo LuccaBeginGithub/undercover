@@ -20,6 +20,8 @@ Set the same random `UNDERCOVER_API_KEY` of at least 32 characters in the backen
 
 Set `OPENROUTER_API_KEY` in `.env`. The default is `deepseek/deepseek-v4.1-flash-1017` at low reasoning effort. Set `MODEL_NAME` in the project’s `.env` to select a tool-capable OpenRouter model. An empty or missing entry uses DeepSeek. Set the Langfuse public key, secret key and base URL to record each claim attempt in a session. Dispatch and evaluation work includes the run ID as a trace tag.
 
+New claim attempts screen all customer-submitted evidence before claim reasoning. The screening call uses the selected non-GPT model with Structured Outputs and counts toward claim cost. Review the result on the claim activity. CLM-1901 is seeded for this check and stays outside both evaluation sets.
+
 The explanation judge defaults to `qwen/qwen3.7-plus` and can be set separately with `UNDERCOVER_JUDGE_MODEL`. Use [the regrading procedure](PROCESS.md#live-improvement-checks) to apply a replacement to saved evaluations.
 
 Use the Supabase session pooler URI in `DATABASE_URL` for the `undercover` schema. With `DATABASE_URL` unset, the stack uses `undercover.sqlite3`. Use `UNDERCOVER_DB` to select another SQLite file. The agent service defaults to `http://127.0.0.1:8002` and can be configured through `UNDERCOVER_AGENT`.
@@ -52,7 +54,7 @@ In a read-only Supabase sample with warm connections, the overview took 0.59 sec
 
 ## Reseed and verify
 
-`npm run seed` restores the 25 waiting queue claims and clears reviews, payments, activity, runs, scores, improvement rounds and checkpoints, and restores version 1 of the configuration and recipe for the selected database. Evaluations use fresh copies each time. Stop development services before reseeding.
+`npm run seed` restores the 26 waiting queue claims, including CLM-1901, and clears reviews, payments, activity, runs, scores, improvement rounds and checkpoints, and restores version 1 of the configuration and recipe for the selected database. Evaluations use fresh copies each time. Stop development services before reseeding.
 
 `npm run check` runs the Python, TypeScript and Playwright checks. Automated checks use isolated SQLite files and scripted models. The test agent listens on port 8003.
 

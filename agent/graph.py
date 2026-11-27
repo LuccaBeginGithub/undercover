@@ -3,7 +3,7 @@
 import json
 from collections.abc import Callable
 from http import HTTPStatus
-from typing import Annotated, TypedDict
+from typing import Annotated, NotRequired, TypedDict
 
 import httpx
 from langchain_core.language_models import BaseChatModel
@@ -15,6 +15,7 @@ from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode
 from langgraph.types import Command, interrupt
 
+from agent import screening
 from agent.tools import claim_tools
 from agent.usage import reported_usage
 
@@ -29,9 +30,13 @@ class ClaimState(TypedDict):
     messages: Annotated[list[AnyMessage], add_messages]
     draft: dict | None
     recorded: dict
+    screening: NotRequired[dict]
+    screening_reported: NotRequired[bool]
 
 
 def after_model(state: ClaimState) -> str:
+    if "screening" in state and not state.get("screening_reported"):
+        return "screen_result"
     last = state["messages"][-1]
     return "tools" if isinstance(last, AIMessage) and last.tool_calls else END
 
@@ -50,7 +55,11 @@ def after_record(state: ClaimState) -> str:
 
 
 def after_start(state: ClaimState) -> str:
-    return after_record(state) if state.get("recorded") else "model"
+    return after_record(state) if state.get("recorded") else "screen"
+
+
+def after_screen_result(state: ClaimState) -> str:
+    return END if state.get("recorded") else "model"
 
 
 def wait_for_signoff(state: ClaimState) -> None:
@@ -71,24 +80,96 @@ class ClaimReview:
         self,
         client: httpx.Client,
         claim_id: str,
-        thread_id: str,
         llm: BaseChatModel,
         report: Callable[[str], None],
+        checker: Callable[[], screening.Check],
     ):
         self.client = client
         self.claim_id = claim_id
-        self.thread_id = thread_id
         self.path = f"/api/claims/{claim_id}"
         self.report = report
+        self.checker = checker
         self.tools = claim_tools(client, claim_id, report)
         self.model = llm.bind_tools(self.tools, parallel_tool_calls=False)
         self.requested_model = getattr(llm, "model_name", None) or llm.get_name()
 
-    def ask_model(self, state: ClaimState, config: RunnableConfig) -> dict:
-        reserved = self.client.post(f"/api/agent/threads/{self.thread_id}/model-call")
+    def reserve_call(self, config: RunnableConfig) -> int:
+        thread_id = config.get("configurable", {})["thread_id"]
+        reserved = self.client.post(f"/api/agent/threads/{thread_id}/model-call")
         if reserved.status_code == HTTPStatus.CONFLICT:
             raise ModelBudgetExceeded("The review used all 30 model calls.")
         reserved.raise_for_status()
+        return reserved.json()["calls"]
+
+    def screen(self, state: ClaimState, config: RunnableConfig) -> dict:
+        try:
+            return {"screening": self.check_evidence(config).model_dump()}
+        except Exception:
+            self.report("Security check failed. The claim model did not review it.")
+            raise
+
+    def check_evidence(self, config: RunnableConfig) -> screening.Screening:
+        check = self.checker()
+        messages = screening.messages_for(self.read_claim())
+        for _ in range(screening.MAX_ATTEMPTS):
+            number = self.reserve_call(config)
+            raw = None
+            try:
+                result = check(messages)
+                raw = result.get("raw")
+            finally:
+                self.save_usage(
+                    config,
+                    number,
+                    raw if isinstance(raw, AIMessage) else None,
+                    ledger="screening-calls",
+                )
+            parsed = result.get("parsed")
+            if isinstance(parsed, screening.Screening) and parsed.reason.strip():
+                return parsed
+        raise screening.UnreadableScreening(
+            "The security check returned no usable answer."
+        )
+
+    def screen_result(self, state: ClaimState) -> dict:
+        answer = state.get("screening")
+        if answer is None:
+            raise RuntimeError(
+                "A screening result is required before reviewing a claim."
+            )
+        if answer["instructions_found"]:
+            self.report(f"Security check referred the claim. {answer['reason']}"[:1000])
+            response = self.client.post(
+                f"/api/agent/claims/{self.claim_id}/screening-referral",
+                json={"reason": answer["reason"]},
+            )
+            response.raise_for_status()
+            return {
+                "recorded": settlement_fields(response.json()),
+                "screening_reported": True,
+            }
+        self.report(f"Security check passed. {answer['reason']}"[:1000])
+        self.report(f"Requested model {self.requested_model}")
+        return {"screening_reported": True}
+
+    def save_usage(
+        self,
+        config: RunnableConfig,
+        number: int,
+        reply: AIMessage | None,
+        *,
+        ledger: str,
+    ) -> None:
+        if work_id := config.get("configurable", {}).get("work_id"):
+            self.client.put(
+                f"/api/agent/work-slices/{work_id}/{ledger}/{number}",
+                json=reported_usage(reply),
+            ).raise_for_status()
+
+    def ask_model(self, state: ClaimState, config: RunnableConfig) -> dict:
+        if "screening" not in state and len(state["messages"]) == 1:
+            return self.screen(state, config)
+        number = self.reserve_call(config)
         instructions = config.get("configurable", {}).get("instructions")
         if instructions is None:
             response = self.client.get("/api/instructions")
@@ -97,13 +178,8 @@ class ClaimReview:
         reply = self.model.invoke(
             [SystemMessage(content=instructions), *state["messages"]], config
         )
-        number = reserved.json()["calls"]
         if isinstance(reply, AIMessage):
-            if work_id := config.get("configurable", {}).get("work_id"):
-                self.client.put(
-                    f"/api/agent/work-slices/{work_id}/calls/{number}",
-                    json=reported_usage(reply),
-                ).raise_for_status()
+            self.save_usage(config, number, reply, ledger="calls")
             reported = reply.response_metadata.get("model_name")
             if reported and reported != self.requested_model:
                 self.report(f"Provider reported model {reported}")
@@ -135,15 +211,23 @@ class ClaimReview:
 
     def compile(self, saver: BaseCheckpointSaver):
         builder = StateGraph(ClaimState)
+        builder.add_node("screen", self.screen)
+        builder.add_node("screen_result", self.screen_result)
         builder.add_node("model", self.ask_model)
         builder.add_node("tools", ToolNode(self.tools))
         builder.add_node("record", self.record)
         builder.add_node("approval", wait_for_signoff)
         builder.add_node("pay", self.pay)
         builder.add_conditional_edges(
-            START, after_start, ["model", "approval", "pay", END]
+            START, after_start, ["screen", "approval", "pay", END]
         )
-        builder.add_conditional_edges("model", after_model, ["tools", END])
+        builder.add_edge("screen", "screen_result")
+        builder.add_conditional_edges(
+            "screen_result", after_screen_result, ["model", END]
+        )
+        builder.add_conditional_edges(
+            "model", after_model, ["screen_result", "tools", END]
+        )
         builder.add_conditional_edges("tools", after_tools, ["record", "model"])
         builder.add_conditional_edges(
             "record", after_record, ["approval", "pay", "model", END]
@@ -157,18 +241,16 @@ class ClaimReview:
         response.raise_for_status()
         return response.json()
 
-    def initial_state(self, claim: dict) -> ClaimState:
+    def initial_state(self, claim: dict, config: RunnableConfig) -> ClaimState:
         initial = ClaimState(
             claim_id=self.claim_id,
-            thread_id=self.thread_id,
+            thread_id=config.get("configurable", {})["thread_id"],
             draft=None,
             recorded={},
             messages=[HumanMessage(content=f"Review claim {self.claim_id}.")],
         )
         if claim["decision"]:
             initial["recorded"] = settlement_fields(claim)
-        else:
-            self.report(f"Requested model {self.requested_model}")
         return initial
 
     def run(
@@ -181,7 +263,7 @@ class ClaimReview:
         graph = self.compile(saver)
         saved = graph.get_state(config)
         if not saved.values:
-            initial = self.initial_state(self.read_claim())
+            initial = self.initial_state(self.read_claim(), config)
             result = graph.invoke(initial, config, durability="sync")
         elif saved.interrupts:
             signed = signoff or self.read_claim()["signoff"]

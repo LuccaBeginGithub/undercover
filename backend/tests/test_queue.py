@@ -24,8 +24,9 @@ def test_seed_and_restart(tmp_path, monkeypatch):
     with TestClient(app) as client:
         claims = client.get("/api/claims").json()
         seeds = json.loads((tmp_path / "claims.json").read_text(encoding="utf-8"))
-        assert len(claims) == len(seeds) == 25
-        assert [c["claim_id"] for c in claims] == sorted(c["claim_id"] for c in seeds)
+        assert len(claims) == len(seeds) + 1 == 26
+        expected_ids = {c["claim_id"] for c in seeds} | {"CLM-1901"}
+        assert [c["claim_id"] for c in claims] == sorted(expected_ids)
         assert {c["status"] for c in claims} == {"waiting"}
         assert all(c["decision_outcome"] is None for c in claims)
         assert all(c["payout"] is None for c in claims)
@@ -47,4 +48,4 @@ def test_seed_and_restart(tmp_path, monkeypatch):
         db.exec_driver_sql("UPDATE claims SET status='decided' WHERE id='CLM-1001'")
     with TestClient(app) as client:
         assert client.get("/api/claims/CLM-1001").json()["status"] == "decided"
-        assert len(client.get("/api/claims").json()) == 25
+        assert len(client.get("/api/claims").json()) == 26

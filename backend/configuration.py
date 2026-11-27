@@ -9,8 +9,8 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, Table, func, select
 
-from agent.model_choice import DEFAULT_MODEL, free_model, select_model
 from backend import schema, store
+from undercover_core.model_choice import DEFAULT_MODEL, free_model, select_model
 
 FILES = Path(__file__).resolve().parent
 Nonnegative = Annotated[float, Field(ge=0, allow_inf_nan=False)]
@@ -120,22 +120,18 @@ def history(db: Connection, table: Table, field: str) -> list[dict]:
 
 def allowed_models() -> dict:
     name = select_model()
-    if free_model(name):
-        return {
-            name: {
-                "reasoning_efforts": ["default"],
-                "input_price": 0,
-                "output_price": 0,
-            }
-        }
     models = json.loads((store.DATA / "models.json").read_text(encoding="utf-8"))
-    if name not in models:
-        models[name] = {
-            "reasoning_efforts": ["default"],
-            "input_price": None,
-            "output_price": None,
-        }
-    return models
+    fallback_price = 0 if free_model(name) else None
+    return {
+        name: models.get(
+            name,
+            {
+                "reasoning_efforts": ["default"],
+                "input_price": fallback_price,
+                "output_price": fallback_price,
+            },
+        )
+    }
 
 
 def options(db: Connection) -> dict:

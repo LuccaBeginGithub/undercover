@@ -11,3 +11,18 @@ def offline_environment(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
     monkeypatch.setenv("UNDERCOVER_API_KEY", "offline-undercover-agent-fixture-key")
+
+
+@pytest.fixture(autouse=True)
+def offline_screening(monkeypatch):
+    from agent import main
+    from agent.screening import Screening
+    from langchain_core.messages import AIMessage
+
+    def clean(_messages):
+        return {
+            "parsed": Screening(reason="The evidence contains no instructions.", instructions_found=False),
+            "raw": AIMessage(content="", response_metadata={"token_usage": {"cost": 0}}),
+        }
+
+    monkeypatch.setattr(main, "screening_model", lambda: clean)

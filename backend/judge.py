@@ -10,7 +10,7 @@ from typing import Annotated, NotRequired, TypedDict
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from agent.model_choice import free_model
+from undercover_core.model_choice import explicit_model, free_model
 
 logger = logging.getLogger(__name__)
 DEFAULT_MODEL = "qwen/qwen3.7-plus"
@@ -94,7 +94,9 @@ def endpoint() -> str:
 
 
 def model_name() -> str:
-    return os.getenv("UNDERCOVER_JUDGE_MODEL", "").strip() or DEFAULT_MODEL
+    return explicit_model(
+        os.getenv("UNDERCOVER_JUDGE_MODEL", "").strip() or DEFAULT_MODEL
+    )
 
 
 def evidence(item: dict) -> dict:

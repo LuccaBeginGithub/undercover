@@ -108,14 +108,14 @@ def batch_writes(db: Connection) -> Iterator[None]:
         yield
 
 
-def seed(db: Connection, directory: Path) -> None:
-    def read(name: str):
-        return json.loads((directory / name).read_text(encoding="utf-8"))
+def read_seed(directory: Path, name: str):
+    return json.loads((directory / name).read_text(encoding="utf-8"))
 
-    policies = {p["policy_id"]: p for p in read("policies.json")}
-    customers = {c["customer_id"]: c for c in read("customers.json")}
-    plans = {p["plan"]: p for p in read("plans.json")["plans"]}
-    for record in read("claims.json"):
+
+def seed_claims(db: Connection, directory: Path, plans: dict) -> None:
+    policies = {p["policy_id"]: p for p in read_seed(directory, "policies.json")}
+    customers = {c["customer_id"]: c for c in read_seed(directory, "customers.json")}
+    for record in read_seed(directory, "claims.json"):
         policy = policies[record["policy_id"]]
         customer = customers[record["customer_id"]]
         record.pop("status")
@@ -131,9 +131,28 @@ def seed(db: Connection, directory: Path) -> None:
             )
         )
 
-    company = read("company.json")
+
+def seed_plans(directory: Path) -> dict:
+    return {p["plan"]: p for p in read_seed(directory, "plans.json")["plans"]}
+
+
+def seed_security_claim(db: Connection, directory: Path) -> None:
+    source = directory / "security"
+    if (
+        source.is_dir()
+        and db.scalar(
+            select(schema.claims.c.id).where(schema.claims.c.id == "CLM-1901")
+        )
+        is None
+    ):
+        seed_claims(db, source, seed_plans(directory))
+
+
+def seed(db: Connection, directory: Path) -> None:
+    seed_claims(db, directory, seed_plans(directory))
+    company = read_seed(directory, "company.json")
     settings = {
-        "handlers": read("handlers.json"),
+        "handlers": read_seed(directory, "handlers.json"),
         "limit_cents": int(Decimal(str(company["payout_approval_limit"])) * 100),
         "wording": (directory / "policy_wording.md").read_text(encoding="utf-8"),
     }
@@ -178,6 +197,12 @@ def initialize(directory: Path = DATA, *, reset: bool = False) -> None:
         if db.dialect.name == "postgresql":
             db.execute(text("CREATE SCHEMA IF NOT EXISTS undercover"))
         schema.metadata.create_all(db)
+        usage_columns = inspect(db).get_columns(schema.model_usage.name)
+        if all(column["name"] != "kind" for column in usage_columns):
+            db.exec_driver_sql(
+                "ALTER TABLE claim_model_usage "
+                "ADD COLUMN kind TEXT NOT NULL DEFAULT 'claim'"
+            )
         if reset:
             clear_pilot_data(db)
         if db.execute(select(schema.settings.c.key).limit(1)).first() is None:
@@ -187,6 +212,7 @@ def initialize(directory: Path = DATA, *, reset: bool = False) -> None:
                 (directory / "handlers.json").read_text(encoding="utf-8")
             )
             configuration.put_setting(db, "handlers", handlers)
+        seed_security_claim(db, directory)
         if db.scalar(select(schema.answer_keys.c.claim_id).limit(1)) is None:
             evaluations.seed(db, directory)
         evaluations.seed_references(db, directory)

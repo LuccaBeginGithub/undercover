@@ -7,7 +7,6 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from agent.model_choice import free_model, select_model
 from backend import (
     agent_client,
     configuration,
@@ -19,6 +18,7 @@ from backend import (
     version_scores,
 )
 from backend.auth import Senior, SignedIn
+from undercover_core.model_choice import free_model, select_model
 from undercover_core.service_auth import require_agent
 
 router = APIRouter(prefix="/api")

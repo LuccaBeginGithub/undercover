@@ -142,7 +142,7 @@ def test_transient_and_fresh_retries(client, connected_agent, monkeypatch):
     assert Counter(map(len, threads.values())) == {2: 3, 3: 1}
     assert len(set(threads["CLM-1001"])) == len(set(threads["CLM-1002"])) == 1
     assert len(set(threads["CLM-1003"])) == 2
-    assert call_count(threads["CLM-1001"][0]) == 3
+    assert call_count(threads["CLM-1001"][0]) == 4
     result = client.get(LATEST).json()
     assert result["status"] == "finished"
     assert result["outcomes"]["approve"] == 2

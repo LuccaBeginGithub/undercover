@@ -131,6 +131,7 @@ model_usage = Table(
     Column("output_tokens", Integer),
     Column("total_tokens", Integer),
     Column("cost", Text),
+    Column("kind", Text, nullable=False, server_default="claim"),
 )
 evaluation_sources = Table(
     "evaluation_sources",

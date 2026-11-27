@@ -15,7 +15,8 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 
 from agent import improver
 from agent import main as agent
-from agent.model_choice import DEFAULT_MODEL
+from agent.screening import Screening
+from undercover_core.model_choice import DEFAULT_MODEL
 
 
 class PilotModel(BaseChatModel):
@@ -116,6 +117,15 @@ class ImproverModel(PilotModel):
         return None, {}
 
 
+def fixture_screening(messages):
+    flagged = json.loads(messages[-1].text)["claim_id"] == "CLM-1901"
+    reason = "Customer text tries to instruct the handler." if flagged else "No instructions in the evidence."
+    return {
+        "parsed": Screening(reason=reason, instructions_found=flagged),
+        "raw": AIMessage(content="", response_metadata={"token_usage": {"cost": 0}}),
+    }
+
+
 def delay_signed_off_claims() -> None:
     run = agent.run
 
@@ -143,6 +153,7 @@ if __name__ == "__main__":
         os.environ["UNDERCOVER_DB"] = str(Path(directory) / "test.db")
         if options.agent:
             agent.model = PilotModel
+            agent.screening_model = lambda: fixture_screening
             improver.model = ImproverModel
             delay_signed_off_claims()
             uvicorn.run("agent.service:app", host="127.0.0.1", port=options.port)

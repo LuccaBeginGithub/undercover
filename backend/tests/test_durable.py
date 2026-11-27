@@ -67,7 +67,7 @@ def test_signoff_survives_agent_downtime(client, connected_agent, monkeypatch):
     with connected_agent(client):
         thread_id = client.post(CLAIM + "/run").json()["thread_id"]
     assert client.get(CLAIM).json()["status"] == "waiting_for_sign_off"
-    assert call_count(thread_id) == 1
+    assert call_count(thread_id) == 2
 
     def unavailable(*_args, **_kwargs):
         raise httpx.ConnectError("service offline")
@@ -84,7 +84,7 @@ def test_signoff_survives_agent_downtime(client, connected_agent, monkeypatch):
     saved = client.get(CLAIM).json()
     assert saved["payment"]["handler_id"] == "HND-01"
     assert saved["payment"]["signed_off_at"] == pending["signoff"]["signed_off_at"]
-    assert call_count(thread_id) == 1
+    assert call_count(thread_id) == 2
     assert (
         sum(
             event["message"] == "Simulated payment recorded."
@@ -110,7 +110,7 @@ def test_dispatch_recovers_saved_steps(client, connected_agent, monkeypatch):
     monkeypatch.setattr(main, "backend", lambda: TestClient(app))
     with pytest.raises(Stopped):
         main.run("CLM-1001", thread_id, ScriptedModel(messages=stopped_model()))
-    assert call_count(thread_id) == 2
+    assert call_count(thread_id) == 3
 
     class ResumedModel(ScriptedModel):
         def _generate(self, messages, *args, **kwargs):
@@ -127,7 +127,7 @@ def test_dispatch_recovers_saved_steps(client, connected_agent, monkeypatch):
     after = client.get("/api/dispatches/latest").json()
     assert after["status"] == "finished"
     assert [row["claim_id"] for row in after["items"]] == ["CLM-1001"]
-    assert call_count(thread_id) == 3
+    assert call_count(thread_id) == 4
     assert client.get(CLAIM).json()["payment"]["amount"] == 420
 
 
@@ -161,7 +161,7 @@ def test_recovers_lost_write_response(client, monkeypatch, lost_step):
     with pytest.raises(httpx.ReadError):
         main.run("CLM-1001", thread_id, ScriptedModel(messages=iter([approval(420)])))
     main.run("CLM-1001", thread_id, ScriptedModel(messages=iter([])))
-    assert call_count(thread_id) == 1
+    assert call_count(thread_id) == 2
     assert client.get(CLAIM).json()["payment"]["amount"] == 420
     messages = [event["message"] for event in client.get(CLAIM + "/activity").json()]
     assert messages.count("Decision recorded: approve.") == 1
@@ -234,7 +234,7 @@ def test_signoff_before_interrupt_is_checkpointed(client, connected_agent, monke
         finally:
             release.set()
     assert client.get(CLAIM).json()["payment"]["amount"] == 1100
-    assert call_count(thread) == 1
+    assert call_count(thread) == 2
 
 
 def test_backend_refusals_reach_the_model(client, monkeypatch):
@@ -259,5 +259,5 @@ def test_backend_refusals_reach_the_model(client, monkeypatch):
         ]
     )
     main.run("CLM-1001", thread, CorrectingModel(messages=messages))
-    assert call_count(thread) == 3
+    assert call_count(thread) == 4
     assert client.get(CLAIM).json()["payment"]["amount"] == 420

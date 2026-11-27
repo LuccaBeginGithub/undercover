@@ -39,7 +39,7 @@ def test_reset_reseeds_claims(tmp_path, monkeypatch, capsys):
         reset.main()
         assert "Claims database reset" in capsys.readouterr().out
         claims = client.get("/api/claims").json()
-        assert len(claims) == 25
+        assert len(claims) == 26
         assert all(
             c["status"] == "waiting"
             and c["decision_outcome"] is None

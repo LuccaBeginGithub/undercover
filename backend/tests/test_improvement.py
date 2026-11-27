@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Connection, event
 
-from agent import improver, main, model_choice, service
+from agent import improver, main, service
 from agent.improver_client import ImproverClient
 from backend import (
     evaluation_costs,
@@ -23,6 +23,7 @@ from backend import (
     version_scores,
 )
 from backend.main import app
+from undercover_core import model_choice
 
 LAB = import_module("e2e.auth_server")
 SCRIPT = import_module("e2e.pilot_server")
