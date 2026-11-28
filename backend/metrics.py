@@ -9,8 +9,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, select, text
 
-from backend import schema, store
+from backend import schema, store, work_guard
 from undercover_core.service_auth import require_agent
+from undercover_core.work_identity import WorkIdentity, current_work
 
 router = APIRouter(
     prefix="/api/agent/work-slices", dependencies=[Depends(require_agent)]
@@ -58,9 +59,7 @@ def record_screening_usage(work_id: str, number: int, usage: Usage) -> dict:
 def save_usage(work_id: str, number: int, usage: Usage, *, kind: str) -> dict:
     work = schema.work_slices
     with store.database(write=True, serialized=False) as db:
-        thread = db.scalar(select(work.c.thread_id).where(work.c.id == work_id))
-        if thread is None:
-            raise HTTPException(404, "Work segment not found.")
+        segment = owned_slice(db, work_id)
         db.execute(
             text("""INSERT INTO claim_model_usage (
                 thread_id, call_number, work_id, input_tokens, output_tokens,
@@ -69,7 +68,7 @@ def save_usage(work_id: str, number: int, usage: Usage, *, kind: str) -> dict:
             VALUES (:thread, :number, :work, :input, :output, :total, :cost, :kind)
             ON CONFLICT (thread_id, call_number) DO NOTHING"""),
             dict(
-                thread=thread,
+                thread=segment.thread_id,
                 number=number,
                 work=work_id,
                 input=usage.input_tokens,
@@ -87,11 +86,26 @@ def save_usage(work_id: str, number: int, usage: Usage, *, kind: str) -> dict:
     return {"recorded": True}
 
 
+def owned_slice(db: Connection, work_id: str):
+    table = schema.work_slices
+    row = db.execute(
+        select(table.c.thread_id, table.c.claim_id).where(table.c.id == work_id)
+    ).first()
+    if row is None:
+        raise HTTPException(404, "Work segment not found.")
+    caller = current_work()
+    work_guard.claim(
+        db, row.claim_id, WorkIdentity(caller.execution, work_id), store.utc_now()
+    )
+    return row
+
+
 @router.post("/{work_id}/finish", operation_id="finish_work_slice")
 def finish(work_id: str) -> dict:
     """Close a work segment before waiting for sign-off or retry."""
     work = schema.work_slices
     with store.database(write=True, serialized=False) as db:
+        owned_slice(db, work_id)
         db.execute(
             work.update()
             .where(work.c.id == work_id, work.c.finished_at.is_(None))

@@ -1,23 +1,33 @@
-"""Run the claim harness for dispatches and standalone resumes."""
+"""Run accepted dispatcher, improvement and claim assignments."""
 
 import logging
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
-from threading import Event, Lock
-from uuid import uuid4
+from functools import partial
+from threading import BoundedSemaphore, Event, Lock
+from typing import Literal
 
 import httpx
 from fastapi import HTTPException
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
-from agent import dispatcher, improver, main
+from agent import checkpoints, dispatcher, improver, main
 from agent.heartbeat import Heartbeats
-from agent.improver_client import ImproverClient
 from agent.memory import CustomerMemory
 from undercover_core.activity import ToolEvent
 from undercover_core.contracts import RunStart
+from undercover_core.work_identity import WorkIdentity, identity
 
 logger = logging.getLogger(__name__)
+CLAIM_WORKERS = 4
+
+
+def admitted(response: httpx.Response) -> dict:
+    if response.is_error:
+        raise HTTPException(
+            response.status_code, response.json().get("detail", "Work refused.")
+        )
+    return response.json()
 
 
 class Worker:
@@ -29,298 +39,236 @@ class Worker:
         self.saver = saver
         self.memory = memory
         self.run_worker = ThreadPoolExecutor(max_workers=1)
-        self.claim_workers = ThreadPoolExecutor(max_workers=4)
-        self.lock = Lock()
+        self.claim_workers = ThreadPoolExecutor(max_workers=CLAIM_WORKERS)
+        self.claim_slots = BoundedSemaphore(CLAIM_WORKERS)
         self.stop = Event()
-        self.ready = Event()
-        self.running: str | None = None
         self.heartbeats = Heartbeats()
-        self.claim_jobs: set[Future[None]] = set()
+        self.jobs: set[Future[None]] = set()
+        self.jobs_lock = Lock()
+
+    def close(self) -> None:
+        self.stop.set()
+        self.run_worker.shutdown()
+        self.claim_workers.shutdown()
+        self.heartbeats.close()
 
     def busy(self) -> bool:
-        with self.lock:
-            return bool(self.running or any(not job.done() for job in self.claim_jobs))
+        with self.jobs_lock:
+            return any(not job.done() for job in self.jobs)
+
+    def submit(self, executor: ThreadPoolExecutor, job: Callable[[], None]) -> None:
+        with self.jobs_lock:
+            self.jobs = {future for future in self.jobs if not future.done()}
+            self.jobs.add(executor.submit(job))
 
     def submit_registered(self, run_id: str) -> None:
-        with self.lock:
-            if self.running:
-                raise HTTPException(409, f"{self.running} is already running.")
-            with main.backend() as client:
-                response = client.get(f"/api/agent/runs/{run_id}/assignment")
-                if response.is_error:
-                    raise HTTPException(response.status_code, response.json()["detail"])
-                assignment = response.json()
-            self.running = (
-                "A dispatch" if assignment["dataset"] == "queue" else "An evaluation"
+        with main.backend() as client:
+            assignment = admitted(
+                client.post(f"/api/agent/runs/{run_id}/accept", timeout=5)
             )
-            self.run_worker.submit(self.run_registered, run_id, assignment)
+        self.submit(self.run_worker, partial(self.run_registered, run_id, assignment))
 
     def run_registered(self, run_id: str, assignment: dict) -> None:
+        execution = assignment["execution_id"]
+        with self.heartbeats.track(
+            execution, f"/api/agent/executions/{execution}/heartbeat", {}
+        ):
+            self.dispatch(
+                run_id,
+                RunStart.model_validate(assignment),
+                assignment["claims"],
+                execution,
+            )
+
+    def dispatch(
+        self, run_id: str, spec: RunStart, claims: list[str], execution: str
+    ) -> bool:
         stopped = True
         try:
             dispatcher.dispatch(
-                lambda: assignment["claims"],
-                self.work_claim,
+                lambda: claims,
+                partial(self.work_claim, execution=execution),
                 run_id,
-                assignment["concurrency"],
+                spec.concurrency,
             )
             stopped = self.stop.is_set()
         except Exception:
             logger.exception("Run %s stopped.", run_id)
-        finally:
-            try:
-                self.finish_run(
-                    run_id, stopped, evaluation=assignment["dataset"] != "queue"
-                )
-            finally:
-                with self.lock:
-                    self.running = None
-
-    def submit_round(
-        self, round_id: str, proposal_id: str | None = None, *, recover: bool = False
-    ) -> None:
-        with self.lock:
-            if self.running:
-                raise HTTPException(409, f"{self.running} is already running.")
-            with main.backend() as client:
-                state = ImproverClient(client, round_id).status()
-            if state["status"] in {
-                "stopped",
-                "finished",
-                "waiting_change",
-                "waiting_recipe",
-            }:
-                raise HTTPException(409, "This round cannot run in its current state.")
-            review = None
-            if proposal_id is not None:
-                if (
-                    not state.get("reviews")
-                    or state["reviews"][-1].get("id") != proposal_id
-                ):
-                    raise HTTPException(409, "This proposal has no saved review.")
-                entry = state["reviews"][-1]
-                review = {
-                    "approved": entry["approved"],
-                    "reason": entry["review_reason"],
-                }
-            self.running = "An improvement round"
-            self.run_worker.submit(
-                self.run_improvement, round_id, review, resume_evaluation=recover
-            )
-
-    def close(self) -> None:
-        self.stop.set()
-        self.run_worker.shutdown(cancel_futures=True)
-        self.claim_workers.shutdown(cancel_futures=True)
-        self.heartbeats.close()
-
-    def start(self, spec: RunStart) -> str:
-        with self.lock:
-            if self.running:
-                raise HTTPException(409, f"{self.running} is already running.")
-            if not self.ready.is_set():
-                raise HTTPException(
-                    503, "The agent service is starting. Try again shortly."
-                )
-            self.running = {
-                "queue": "A dispatch",
-                "evaluation": "An evaluation",
-                "held_out": "An evaluation",
-            }[spec.dataset]
-            run_id = str(uuid4())
-            self.run_worker.submit(self.run, run_id, spec, [])
-        return run_id
-
-    def run(self, run_id: str, spec: RunStart, skipped: list[str]) -> None:
         try:
-            self.execute(run_id, spec, skipped)
-        finally:
-            with self.lock:
-                self.running = None
+            return not self.finish_run(
+                run_id, stopped, spec.dataset != "queue", execution
+            )
+        except httpx.HTTPError:
+            logger.exception("Run %s could not report its completion.", run_id)
+            return False
 
     def evaluate(
-        self, run_id: str, spec: RunStart, version: int, round_id: str
-    ) -> bool:
-        return self.execute(run_id, spec, [], version=version, round_id=round_id)
-
-    def execute(
         self,
         run_id: str,
         spec: RunStart,
-        skipped: list[str],
+        version: int,
+        round_id: str,
         *,
-        version: int | None = None,
-        round_id: str | None = None,
+        execution: str,
     ) -> bool:
-        stopped = True
-        registered = False
-        try:
-            with main.backend() as client:
-                ids = self.register(
-                    client,
-                    run_id,
-                    spec,
-                    {"skip_claims": skipped, "version": version, "round_id": round_id},
-                )
-                registered = True
-                dispatcher.dispatch(
-                    lambda: ids, self.work_claim, run_id, spec.concurrency
-                )
-                stopped = self.stop.is_set()
-        except Exception:
-            logger.exception("Run %s stopped.", run_id)
-        finally:
-            if registered:
-                stopped = self.finish_run(
-                    run_id, stopped, evaluation=spec.dataset != "queue"
-                )
-        return not stopped
-
-    def improvement(
-        self, handler_id: str, round_id: str | None = None, review: dict | None = None
-    ) -> str:
-        with self.lock:
-            if self.running:
-                raise HTTPException(409, f"{self.running} is already running.")
-            if not self.ready.is_set():
-                raise HTTPException(503, "The agent service is starting.")
-            identifier = round_id or str(uuid4())
-            try:
-                with main.backend() as client:
-                    api = ImproverClient(client, identifier)
-                    if review is None:
-                        api.request("open", {"handler_id": handler_id})
-                    else:
-                        api.request("resolve", {**review, "handler_id": handler_id})
-            except httpx.HTTPStatusError as exc:
-                raise HTTPException(
-                    exc.response.status_code, exc.response.json()["detail"]
-                ) from exc
-            self.running = "An improvement round"
-            self.run_worker.submit(self.run_improvement, identifier, review)
-            return identifier
-
-    def resume_improvement(self, round_id: str, handler_id: str) -> str:
-        with self.lock:
-            if self.running:
-                raise HTTPException(409, f"{self.running} is already running.")
-            if not self.ready.is_set():
-                raise HTTPException(503, "The agent service is starting.")
-            if not improver.can_resume_evaluation(self.saver(), round_id):
-                raise HTTPException(
-                    409, "No saved evaluation read timeout can be resumed."
-                )
-            with main.backend() as client:
-                api = ImproverClient(client, round_id)
-                try:
-                    api.request("resume", {"handler_id": handler_id})
-                except httpx.HTTPStatusError as exc:
-                    raise HTTPException(
-                        exc.response.status_code, exc.response.json()["detail"]
-                    ) from exc
-            self.running = "An improvement round"
-            self.run_worker.submit(
-                self.run_improvement, round_id, None, resume_evaluation=True
+        name, effort = main.model_settings()
+        with main.backend() as client:
+            client.headers.update(WorkIdentity(execution).headers())
+            registered = client.post(
+                "/api/agent/runs",
+                json={
+                    **spec.model_dump(),
+                    "run_id": run_id,
+                    "model": name,
+                    "reasoning_effort": effort,
+                    "skip_claims": [],
+                    "version": version,
+                    "round_id": round_id,
+                },
             )
-        return round_id
+            registered.raise_for_status()
+            claims = registered.json()["claims"]
+        return self.dispatch(run_id, spec, claims, execution)
+
+    def submit_round(
+        self,
+        round_id: str,
+        operation: Literal["work_round", "recover_round", "carry_round_on"],
+        proposal_id: str | None = None,
+    ) -> None:
+        recovering = operation == "recover_round"
+        if recovering and not improver.can_resume_evaluation(self.saver(), round_id):
+            raise HTTPException(409, "No saved evaluation read timeout can be resumed.")
+        with main.backend() as client:
+            assignment = admitted(
+                client.post(
+                    f"/api/improver/{round_id}/accept",
+                    json={"operation": operation, "proposal_id": proposal_id},
+                    timeout=5,
+                )
+            )
+        self.submit(
+            self.run_worker,
+            partial(self.run_improvement, round_id, assignment, recovering),
+        )
 
     def run_improvement(
-        self, round_id: str, review: dict | None, *, resume_evaluation: bool = False
+        self, round_id: str, assignment: dict, recovering: bool
     ) -> None:
+        execution = assignment["execution_id"]
+        token = identity.set(WorkIdentity(execution=execution))
         try:
-            improver.run(
-                round_id,
-                self.evaluate,
-                self.saver(),
-                review,
-                resume_evaluation=resume_evaluation,
-            )
+            with self.heartbeats.track(
+                execution, f"/api/agent/executions/{execution}/heartbeat", {}
+            ):
+                improver.run(
+                    round_id,
+                    partial(self.evaluate, execution=execution),
+                    checkpoints.owned(self.saver(), WorkIdentity(execution=execution)),
+                    assignment["review"],
+                    resume_evaluation=recovering,
+                )
         finally:
-            with self.lock:
-                self.running = None
+            identity.reset(token)
 
-    def register(
-        self,
-        client: httpx.Client,
-        run_id: str,
-        spec: RunStart,
-        fields: dict,
-    ) -> list[str]:
-        name, effort = main.model_settings()
-        response = client.post(
-            "/api/agent/runs",
-            json={
-                **spec.model_dump(),
-                "run_id": run_id,
-                "model": name,
-                "reasoning_effort": effort,
-                **fields,
-            },
-        )
-        response.raise_for_status()
-        return response.json()["claims"]
-
-    def finish_run(self, run_id: str, stopped: bool, *, evaluation: bool) -> bool:
+    def finish_run(
+        self, run_id: str, stopped: bool, evaluation: bool, execution: str
+    ) -> bool:
         with main.backend() as client:
+            client.headers.update(WorkIdentity(execution).headers())
             if evaluation:
-                self.clear_evaluation(client, run_id)
+                self.clear_evaluation(client, run_id, execution)
             response = client.post(
                 f"/api/agent/runs/{run_id}/finish", json={"stopped": stopped}
             )
             response.raise_for_status()
-            return bool(response.json().get("stopped", stopped))
+            return bool(response.json()["stopped"])
 
-    def clear_evaluation(self, client: httpx.Client, run_id: str) -> None:
+    def clear_evaluation(
+        self, client: httpx.Client, run_id: str, execution: str
+    ) -> None:
         path = f"/api/agent/runs/{run_id}"
         response = client.get(f"{path}/checkpoints")
         response.raise_for_status()
-        saver = self.saver()
+        saver = checkpoints.owned(self.saver(), WorkIdentity(execution=execution))
         for thread in response.json():
             saver.delete_thread(thread)
         client.post(f"{path}/clear-reviews").raise_for_status()
 
-    def wake_claim(self, claim_id: str) -> None:
-        with self.lock:
-            self.claim_jobs = {job for job in self.claim_jobs if not job.done()}
-            self.claim_jobs.add(
-                self.claim_workers.submit(self.run_standalone, claim_id)
-            )
-
-    def resume_claim(self, claim_id: str) -> None:
-        with main.backend() as client:
-            response = client.get(f"/api/agent/claims/{claim_id}/resume")
-            if response.is_error:
-                raise HTTPException(response.status_code, response.json()["detail"])
-        self.wake_claim(claim_id)
-
-    def run_standalone(self, claim_id: str) -> None:
+    def wake_claim(self, claim_id: str, *, handler_answer: bool = False) -> None:
+        if not self.claim_slots.acquire(blocking=False):
+            raise HTTPException(409, "All individual claim workers are busy.")
         try:
-            self.run_claim(claim_id, None)
+            with main.backend() as client:
+                path = f"/api/agent/claims/{claim_id}"
+                if handler_answer:
+                    response = client.post(f"{path}/resume", timeout=5)
+                else:
+                    response = client.post(
+                        f"{path}/work", json={"run_id": None}, timeout=5
+                    )
+                ticket = admitted(response)
+            if ticket is None:
+                raise HTTPException(
+                    409, "This claim is already owned or cannot be reviewed."
+                )
+            if ticket["paid"] and not self.saver().get_tuple(
+                {"configurable": {"thread_id": ticket["thread_id"]}}
+            ):
+                with main.backend() as client:
+                    client.post(
+                        f"{path}/release", json={"work_id": ticket["work_id"]}
+                    ).raise_for_status()
+                raise HTTPException(
+                    409, "This claim has no saved checkpoint to resume."
+                )
+            self.submit(
+                self.claim_workers, partial(self.run_standalone, claim_id, ticket)
+            )
+        except BaseException:
+            self.claim_slots.release()
+            raise
+
+    def run_standalone(self, claim_id: str, ticket: dict) -> None:
+        try:
+            with main.backend() as client:
+                self.track_claim(client, claim_id, None, ticket)
         except Exception:
             logger.exception("Claim %s remains available for recovery.", claim_id)
+        finally:
+            self.claim_slots.release()
 
-    def work_claim(self, claim_id: str, run_id: str) -> None:
-        if not self.stop.is_set() and self.run_claim(claim_id, run_id) == "waiting":
-            self.run_claim(claim_id, run_id)
+    def work_claim(self, claim_id: str, run_id: str, *, execution: str) -> None:
+        if self.stop.is_set():
+            return
+        if self.run_claim(claim_id, run_id, execution) == "waiting":
+            self.run_claim(claim_id, run_id, execution)
 
-    def run_claim(self, claim_id: str, run_id: str | None) -> str | None:
+    def run_claim(self, claim_id: str, run_id: str, execution: str) -> str | None:
         with main.backend() as client:
+            client.headers.update(WorkIdentity(execution).headers())
             path = f"/api/agent/claims/{claim_id}"
             response = client.post(f"{path}/work", json={"run_id": run_id})
             response.raise_for_status()
             ticket = response.json()
             if ticket is None:
                 return None
-            work_id = ticket["work_id"]
-            with self.heartbeats.track(work_id, f"{path}/lease", {"work_id": work_id}):
-                return self.execute_claim(client, claim_id, run_id, ticket)
+            return self.track_claim(client, claim_id, run_id, ticket)
+
+    def track_claim(
+        self, client: httpx.Client, claim_id: str, run_id: str | None, ticket: dict
+    ) -> str:
+        work_id = ticket["work_id"]
+        execution = ticket.get("execution_id")
+        client.headers.update(WorkIdentity(execution, work_id).headers())
+        if run_id:
+            return self.execute_claim(client, claim_id, run_id, ticket)
+        path = f"/api/agent/claims/{claim_id}/lease"
+        with self.heartbeats.track(work_id, path, {"work_id": work_id}):
+            return self.execute_claim(client, claim_id, run_id, ticket)
 
     def execute_claim(
-        self,
-        client: httpx.Client,
-        claim_id: str,
-        run_id: str | None,
-        ticket: dict,
+        self, client: httpx.Client, claim_id: str, run_id: str | None, ticket: dict
     ) -> str:
         thread_id, work_id = ticket["thread_id"], ticket["work_id"]
         path = f"/api/agent/claims/{claim_id}"
@@ -332,39 +280,43 @@ class Worker:
 
         def tool_activity(event: ToolEvent) -> None:
             client.post(
-                f"{path}/tool-activity",
-                json=event.model_dump(mode="json"),
+                f"{path}/tool-activity", json=event.model_dump(mode="json")
             ).raise_for_status()
 
         failed = False
-        saver = self.saver()
+        worker = WorkIdentity(ticket.get("execution_id"), work_id)
+        saver = checkpoints.owned(self.saver(), worker)
         try:
-            main.run(
-                claim_id,
-                thread_id,
-                on_step=activity,
-                saved=main.SavedReview(
-                    saver,
-                    None,
-                    run_id,
-                    work_id,
-                    ticket.get("configuration"),
-                    ticket.get("round_id"),
-                    on_event=tool_activity,
-                    memory=self.memory,
-                    evaluation=ticket.get("evaluation", False),
-                    revision=ticket["revision"],
-                    budget=ticket["budget"],
-                ),
-            )
+            try:
+                main.run(
+                    claim_id,
+                    thread_id,
+                    on_step=activity,
+                    saved=main.SavedReview(
+                        saver,
+                        None,
+                        run_id,
+                        work_id,
+                        ticket.get("configuration"),
+                        ticket.get("round_id"),
+                        on_event=tool_activity,
+                        memory=self.memory,
+                        evaluation=ticket["evaluation"],
+                        revision=ticket["revision"],
+                        budget=ticket["budget"],
+                        worker=worker,
+                    ),
+                )
+            finally:
+                client.post(
+                    f"/api/agent/work-slices/{work_id}/finish"
+                ).raise_for_status()
         except dispatcher.TRANSIENT_ERRORS:
             client.post(f"{path}/release", json={"work_id": work_id}).raise_for_status()
             raise
         except Exception as exc:
             logger.warning("Review %s failed (%s).", thread_id, type(exc).__name__)
             failed = True
-        finally:
-            client.post(f"/api/agent/work-slices/{work_id}/finish").raise_for_status()
         checkpoint = saver.get_tuple({"configurable": {"thread_id": thread_id}})
         paused = bool(
             checkpoint
@@ -383,20 +335,3 @@ class Worker:
         )
         response.raise_for_status()
         return response.json()["status"]
-
-    def recover_on_startup(self) -> None:
-        while not self.stop.is_set():
-            try:
-                self.recover()
-                return
-            except httpx.TransportError:
-                self.stop.wait(0.5)
-
-    def recover(self) -> None:
-        with main.backend() as client:
-            response = client.post("/api/agent/runs/stop-running")
-            response.raise_for_status()
-            for run_id in response.json()["evaluations"]:
-                self.clear_evaluation(client, run_id)
-            client.post("/api/improver/recover").raise_for_status()
-        self.ready.set()

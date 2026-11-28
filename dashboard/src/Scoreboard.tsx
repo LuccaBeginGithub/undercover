@@ -187,7 +187,10 @@ export function Scoreboard() {
         </div>
       </header>
       <EvaluationForm
-        running={data?.some((run) => run.status === "running") ?? false}
+        running={
+          data?.some((run) => run.status === "running" && !run.recoverable) ??
+          false
+        }
         refresh={refresh}
       />
       {error && <Notice message={error} retry={refresh} />}
@@ -264,6 +267,7 @@ function EvaluationResults({ run }: { readonly run: EvaluationDetail }) {
       {!!run.judge_models?.length && (
         <p>Explanation judge · {run.judge_models.join(", ")}</p>
       )}
+      {run.stop_reason && <p>{run.stop_reason}</p>}
       {run.missing_usage > 0 && (
         <p>Cost unavailable for {run.missing_usage} model replies.</p>
       )}

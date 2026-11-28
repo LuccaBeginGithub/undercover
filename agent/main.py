@@ -18,6 +18,12 @@ from agent.tracing import claim_config
 from undercover_core.activity import ToolEvent
 from undercover_core.model_choice import DEFAULT_MODEL, select_model
 from undercover_core.service_auth import attach_agent_key
+from undercover_core.work_identity import (
+    NO_WORK,
+    WorkIdentity,
+    current_work,
+    working_as,
+)
 
 BACKEND_URL = "http://127.0.0.1:8000"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
@@ -37,6 +43,7 @@ class SavedReview:
     evaluation: bool = False
     revision: dict | None = None
     budget: str | None = None
+    worker: WorkIdentity = WorkIdentity()
 
 
 def backend() -> httpx.Client:
@@ -44,6 +51,7 @@ def backend() -> httpx.Client:
     return httpx.Client(
         base_url=os.getenv("UNDERCOVER_API_URL", BACKEND_URL),
         timeout=130,
+        headers=current_work().headers(),
         event_hooks={"request": [attach_agent_key]},
     )
 
@@ -123,7 +131,9 @@ def run(
     saved: SavedReview | None = None,
 ) -> str:
     """Start or resume the saved graph for one claim attempt."""
-    with backend() as client:
+    with working_as(saved.worker if saved else NO_WORK), backend() as client:
+        if saved is not None:
+            client.headers.update(saved.worker.headers())
         review = graph.ClaimReview(
             ClaimRoute(client, claim_id, saved.on_event if saved else ignore_event),
             llm or claim_model(saved),

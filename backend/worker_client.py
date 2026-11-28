@@ -1,13 +1,13 @@
 """Notify the worker after a task is saved and classify its acknowledgment."""
 
 import logging
+import os
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 
 import httpx
 from fastapi import HTTPException
 
-from backend.agent_client import agent_url
 from undercover_core.service_auth import agent_key
 
 logger = logging.getLogger(__name__)
@@ -23,6 +23,10 @@ connection = AgentConnection()
 
 def http_client() -> httpx.Client:
     return httpx.Client(timeout=httpx.Timeout(10, connect=3))
+
+
+def agent_url() -> str:
+    return os.getenv("UNDERCOVER_AGENT", "http://127.0.0.1:8002").rstrip("/")
 
 
 @contextmanager

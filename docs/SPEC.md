@@ -24,6 +24,10 @@ Handlers can also run an evaluation on copies from either labelled set, choosing
 
 When an approval needs sign-off, the claim waits for a senior handler. Signing off records the sign-off and the exact simulated payment in one transaction and sets the claim to **Decided**, even when the agent is offline.
 
+A senior handler can send a held queue decision back with a note of up to 1,000 characters. The claim keeps the prior decision, the note, the handler and the UTC time. It moves to **Sent back** until a worker takes it. The agent reviews the note against the policy wording and claims manual with a fresh model-call allowance. The new decision follows the usual calculation and sign-off rules. A dispatch picks up a sent-back claim when the individual resume could not run.
+
+A dispatch, an evaluation and an improvement round that is executing share one work slot. An improvement round waiting for a proposal review releases the slot. Individual claim resumes can run alongside work in the slot. A new start stops earlier work after five minutes without a heartbeat and leaves unfinished queue claims available on their saved reviews.
+
 Our goal is to handle claims straight through, as accurately as our handlers do.
 
 ## Handler sign-in and improvements
@@ -34,7 +38,7 @@ The improver proposes versioned changes to the claim agent's instructions, model
 
 ## What the team needs to see
 
-- The queue shows which claims are waiting, in progress, waiting for sign-off, decided or left for a handler.
+- The queue shows which claims are waiting, in progress, waiting for sign-off, sent back, decided or left for a handler.
 - Each dispatch's claims, outcomes, payouts awaiting sign-off, model cost and working time.
 - Each claim in full, with the decision, reason, citations, manual version, maker, UTC time, payout calculation and any later sign-off.
 - The agent's tool calls, context sources, memory activity and refusals. The Context used panel groups lookups by source file and shows its owner, system and review date.

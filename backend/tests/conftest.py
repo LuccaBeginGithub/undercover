@@ -3,13 +3,13 @@ from importlib import import_module
 
 import httpx
 import pytest
-from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from jwt import PyJWKClient
 
 from agent import main, service
-from backend import agent_client, agent_service, auth
-from undercover_core.service_auth import agent_headers, attach_agent_key
+from backend import auth, worker_client
+from undercover_core.service_auth import agent_headers, agent_key, attach_agent_key
+from undercover_core.work_identity import current_work
 
 
 class FixtureAuth:
@@ -45,6 +45,7 @@ def connected_agent(monkeypatch):
             "backend",
             lambda: httpx.Client(
                 base_url="http://testserver",
+                headers=current_work().headers(),
                 transport=httpx.MockTransport(proxy),
                 event_hooks={"request": [attach_agent_key]},
             ),
@@ -53,15 +54,20 @@ def connected_agent(monkeypatch):
             TestClient(service.app, headers=agent_headers()) as agent,
             monkeypatch.context() as patch,
         ):
-            patch.setattr(agent_client, "notify", agent.post)
 
-            def start(payload):
-                response = agent.post("/runs", json=payload)
-                if response.is_error:
-                    raise HTTPException(response.status_code, response.json()["detail"])
-                return response.json()
+            def send(payload, expected):
+                response = agent.post(
+                    "/invocations",
+                    json=payload,
+                    headers={"Authorization": f"Bearer {agent_key()}"},
+                )
+                worker_client.verify(
+                    httpx.Response(response.status_code, content=response.content),
+                    expected,
+                )
 
-            patch.setattr(agent_service, "start", start)
+            patch.setattr(worker_client, "claim_notice", CLAIM_NOTICE)
+            patch.setattr(worker_client, "send", send)
             worker = service.app.state.worker
             worker.run_worker.submit(lambda: None).result(timeout=5)
             try:
@@ -73,9 +79,19 @@ def connected_agent(monkeypatch):
     return connect
 
 
+CLAIM_NOTICE = worker_client.claim_notice
+SEND = worker_client.send
+
+
 @pytest.fixture(autouse=True)
 def offline_notifications(monkeypatch):
-    monkeypatch.setattr(agent_client, "notify", lambda _path: None)
+    def offline(_payload, _identifier):
+        raise worker_client.DeliveryError(
+            503, "The agent service is unavailable.", True
+        )
+
+    monkeypatch.setattr(worker_client, "claim_notice", lambda *_args: None)
+    monkeypatch.setattr(worker_client, "send", offline)
 
 
 @pytest.fixture(autouse=True)

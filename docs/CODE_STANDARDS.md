@@ -15,12 +15,15 @@
 ## Agent code
 
 - The service receives work and resumes saved reviews.
+- Check a worker's execution or claim receipt in the same transaction as a protected write. Keep receipts out of model tool schemas and propagate them in service headers.
 - The graph's nodes coordinate model calls, tool calls, settlement and sign-off.
+- Keep the approval interrupt in its own node. Use the saved handler answer to continue the thread, and use the archived decision ID to scope the revised review's model-call allowance.
 - Keep direct and gateway routing in `agent/tool_routes.py` and share tool schemas between them. Bind each claim tool to the claim selected by the review. Keep customer memory bound to the assigned customer.
 - Keep the gateway's allowlist and payment ceiling in `gateway/` and read-only reference lookups in `context/`. The backend owns payout calculations, decision validation and settlement. Authorize internal bookkeeping separately from model tools.
 - Record typed tool activity with source metadata. Enqueue the allowed claim and decision fields from the graph and keep extraction and search in the memory module.
 - Instructions tell the model how to work a claim and are served read-only through the API.
 - The dispatcher chooses work in code and calls one harness entry point for each claim and run. Each claim keeps its own thread.
+- The backend serializes admission and records work before the worker is notified. Renew leases outside the model executor. Limit a failure transition to its execution and child work.
 
 ## Dispatch and evaluation
 

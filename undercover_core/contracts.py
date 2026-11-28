@@ -27,14 +27,6 @@ class Review(BaseModel):
     reason: str
 
 
-class Actor(BaseModel):
-    handler_id: str
-
-
-class Resolve(Actor, Review):
-    pass
-
-
 class Line(BaseModel):
     """One covered item or expense on a claim."""
 

@@ -8,9 +8,10 @@ from langchain_core.messages import AIMessage
 
 from agent import main, screening
 from agent.checkpoints import open_saver
-from backend import metrics, schema, store
+from backend import reviews, schema, store
 from backend.main import app
 from backend.tests.test_durable import ScriptedModel, approval
+from undercover_core.work_identity import WorkIdentity
 
 SECURITY_CLAIM = "CLM-1901"
 
@@ -97,8 +98,12 @@ def test_screen_attempts_are_billed_and_fail_closed(client, monkeypatch, behavio
     monkeypatch.setattr(main, "backend", lambda: TestClient(app))
     with open_saver() as saver:
         with store.database(write=True) as db:
-            work_id = metrics.start(db, claim_id, thread, None)
-        saved = main.SavedReview(saver, None, work_id=work_id)
+            ticket = reviews.acquire(db, claim_id, None)
+        assert ticket
+        work_id = ticket["work_id"]
+        saved = main.SavedReview(
+            saver, None, work_id=work_id, worker=WorkIdentity(claim_work=work_id)
+        )
         if behavior == "retry-and-pass":
             main.run(
                 claim_id,

@@ -146,7 +146,7 @@ def test_returned_claim_can_be_acquired_once_until_lease_expires(
     tickets = [result for result in results if result is not None]
     assert len(tickets) == 1
     assert tickets[0]["thread_id"] == thread
-    assert client.post(CLAIM + "/payment", json={"amount": 1100}).status_code == 403
+    assert client.post(CLAIM + "/payment", json={"amount": 1100}).status_code == 409
     future = (datetime.now(UTC) + timedelta(minutes=5, seconds=1)).isoformat()
     monkeypatch.setattr(store, "utc_now", lambda: future)
     refreshed = client.post(path, json={"run_id": None}).json()

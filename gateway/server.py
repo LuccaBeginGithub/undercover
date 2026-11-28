@@ -37,6 +37,7 @@ from undercover_core.tool_contracts import (
     CONTEXT_TOOLS,
     Pay,
 )
+from undercover_core.work_identity import CLAIM_WORK_HEADER, EXECUTION_HEADER
 
 logger = logging.getLogger(__name__)
 PAYMENT_LIMIT_CENTS = 100_000
@@ -97,14 +98,17 @@ class Upstreams:
 
 
 async def call_app(
-    operation: str, arguments: dict, backend: httpx.AsyncClient
+    operation: str,
+    arguments: dict,
+    backend: httpx.AsyncClient,
+    work_headers: dict[str, str],
 ) -> CallToolResult:
     if operation == "pay_claim":
         enforce_payment(arguments)
     spec = APP_TOOLS[operation]
     path, body = spec.request(arguments)
     response = await backend.request(
-        spec.method, path, json=body or None, headers=agent_headers()
+        spec.method, path, json=body or None, headers=agent_headers() | work_headers
     )
     return success(backend_value(response))
 
@@ -119,7 +123,11 @@ async def call_context(
 
 
 async def route_tool(
-    principal: Role | None, name: str, args: dict, upstreams: Upstreams
+    principal: Role | None,
+    name: str,
+    args: dict,
+    upstreams: Upstreams,
+    work_headers: dict[str, str],
 ) -> CallToolResult:
     if name.startswith(CONTEXT_PREFIX) and principal:
         operation = name.removeprefix(CONTEXT_PREFIX)
@@ -128,7 +136,7 @@ async def route_tool(
     if name.startswith(APP_PREFIX) and principal == "claim":
         operation = name.removeprefix(APP_PREFIX)
         if operation in APP_TOOLS:
-            return await call_app(operation, args, upstreams.backend)
+            return await call_app(operation, args, upstreams.backend, work_headers)
     raise ToolRefusal(
         "gateway", "This tool is outside the credential's scope.", "scope"
     )
@@ -155,8 +163,17 @@ def create_app() -> Starlette:
     async def call_tool(name: str, arguments: dict) -> CallToolResult:
         try:
             request = gateway_request()
+            work_headers = {
+                key: request.headers[key]
+                for key in (EXECUTION_HEADER, CLAIM_WORK_HEADER)
+                if key in request.headers
+            }
             return await route_tool(
-                role(request), name, arguments, request.app.state.upstreams
+                role(request),
+                name,
+                arguments,
+                request.app.state.upstreams,
+                work_headers,
             )
         except ToolRefusal as error:
             return refused(error)

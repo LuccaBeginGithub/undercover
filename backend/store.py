@@ -15,11 +15,12 @@ from sqlalchemy import URL, Connection, create_engine, inspect, select, table, t
 from sqlalchemy.engine import RowMapping, make_url
 from sqlalchemy.pool import NullPool
 
-from backend import configuration, evaluations, schema
+from backend import configuration, evaluations, schema, work_guard
 from undercover_core.activity import ToolEvent
 from undercover_core.database import POSTGRES_CONNECT_ARGS, POSTGRES_SCOPE, sqlite_path
 from undercover_core.governance import DOCUMENT_FILES, GOVERNANCE, document, read_yaml
 from undercover_core.memory import CUSTOMER_NAMESPACE, MEMORY_LOCK, PENDING_NAMESPACE
+from undercover_core.work_identity import current_work
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
@@ -52,7 +53,11 @@ def close() -> None:
 
 @contextmanager
 def database(
-    *, write: bool = False, serialized: bool = True, claim_id: str | None = None
+    *,
+    write: bool = False,
+    serialized: bool = True,
+    claim_id: str | None = None,
+    fenced: bool = True,
 ) -> Iterator[Connection]:
     url = os.getenv("DATABASE_URL")
     if url:
@@ -63,6 +68,8 @@ def database(
                 lock_claim(db, claim_id)
             elif write and serialized:
                 db.execute(text("SELECT pg_advisory_xact_lock(751003)"))
+            if write and fenced:
+                guard(db, claim_id)
             yield db
         return
 
@@ -72,7 +79,18 @@ def database(
     with engine.begin() as db:
         db.exec_driver_sql("PRAGMA foreign_keys = ON")
         db.exec_driver_sql("BEGIN IMMEDIATE" if write else "BEGIN")
+        if write and fenced:
+            guard(db, claim_id)
         yield db
+
+
+def guard(db: Connection, claim_id: str | None) -> None:
+    worker = current_work()
+    now = utc_now()
+    if worker.execution:
+        work_guard.execution(db, worker.execution, now)
+    if claim_id and worker.service_request:
+        work_guard.claim(db, claim_id, worker, now)
 
 
 def lock_claim(db: Connection, claim_id: str) -> None:
@@ -155,7 +173,12 @@ def has_active_reviews(db: Connection) -> bool:
                 SELECT 1 FROM evaluation_copies e WHERE e.claim_id=claims.id
             ))
         OR EXISTS(SELECT 1 FROM swarm_runs WHERE status='running')
-    """)
+        OR EXISTS(SELECT 1 FROM runtime_executions
+            WHERE released_at IS NULL AND COALESCE(heartbeat_at, started_at)>:cutoff)
+        OR EXISTS(SELECT 1 FROM claim_leases
+            WHERE execution_id IS NULL AND heartbeat_at>:cutoff)
+    """),
+            {"cutoff": work_guard.threshold(utc_now())},
         ).scalar_one()
     )
 
@@ -183,6 +206,19 @@ def clear_pilot_data(db: Connection) -> None:
 
 
 def upgrade_columns(db: Connection) -> None:
+    if all(
+        column["name"] != "execution_id"
+        for column in inspect(db).get_columns(schema.claim_leases.name)
+    ):
+        db.exec_driver_sql(
+            "ALTER TABLE claim_leases ADD COLUMN execution_id TEXT "
+            "REFERENCES runtime_executions(id)"
+        )
+    if all(
+        column["name"] != "stop_reason"
+        for column in inspect(db).get_columns(schema.runs.name)
+    ):
+        db.exec_driver_sql("ALTER TABLE swarm_runs ADD COLUMN stop_reason TEXT")
     usage_columns = inspect(db).get_columns(schema.model_usage.name)
     if all(column["name"] != "kind" for column in usage_columns):
         db.exec_driver_sql(

@@ -32,7 +32,7 @@ function QueueHeader({
   const [startError, setStartError] = useState("");
   const [concurrency, setConcurrency] = useState("3");
   const claims = data?.claims ?? [];
-  const running = data?.run?.status === "running";
+  const running = data?.run?.status === "running" && !data.run.recoverable;
   const available = claims.some((row) =>
     ["waiting", "in_progress", "sent_back"].includes(row.status),
   );

@@ -6,8 +6,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agent import main, service
-from backend import store, worker_client
+from backend import runs, runtime_schedule, store, worker_client
 from backend.main import app
+from backend.tests.conftest import SEND
 from undercover_core.service_auth import agent_key
 
 INVOCATIONS = "/invocations"
@@ -50,20 +51,22 @@ def test_private_worker_contract(tmp_path, monkeypatch, connected_agent):
             db.exec_driver_sql(
                 "UPDATE claims SET status='decided' WHERE id<>'CLM-1001'"
             )
-        client.post(
-            "/api/agent/runs",
-            json={
-                "run_id": "demo-run",
-                "dataset": "queue",
-                "tiny": False,
-                "concurrency": 1,
-                "model": "test",
-                "reasoning_effort": "low",
-                "round_id": None,
-                "version": None,
-                "skip_claims": [],
-            },
-        ).raise_for_status()
+        with store.database(write=True) as db:
+            runs.create(
+                db,
+                runs.RegisterRun(
+                    run_id="demo-run",
+                    dataset="queue",
+                    tiny=False,
+                    concurrency=1,
+                    model="test",
+                    reasoning_effort="low",
+                    round_id=None,
+                    version=None,
+                    skip_claims=[],
+                ),
+            )
+            runtime_schedule.reserve(db, "demo-run", "dispatch", "work_run", "HND-01")
         response = worker.post(INVOCATIONS, json=WORK, headers=headers)
         assert response.json() == {"accepted": True, "id": "demo-run"}
         try:
@@ -110,6 +113,7 @@ def test_delivery_result(monkeypatch, result, expected, definite):
         "http_client",
         lambda: httpx.Client(transport=httpx.MockTransport(receive)),
     )
+    monkeypatch.setattr(worker_client, "send", SEND)
     with worker_client.connections():
         if expected is None:
             worker_client.send(WORK, "demo-run")

@@ -207,7 +207,9 @@ if __name__ == "__main__":
         os.environ.pop("LANGFUSE_PUBLIC_KEY", None)
         os.environ.pop("LANGFUSE_SECRET_KEY", None)
         os.environ.pop("UNDERCOVER_CUSTOMER_MEMORY_ENABLED", None)
-        os.environ["UNDERCOVER_DB"] = str(Path(directory) / "test.db")
+        os.environ["UNDERCOVER_DB"] = os.getenv(
+            "UNDERCOVER_E2E_DB", str(Path(directory) / "test.db")
+        )
         if options.agent:
             agent.model = PilotModel
             agent.screening_model = lambda: fixture_screening

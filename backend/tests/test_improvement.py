@@ -2,6 +2,7 @@ import json
 from decimal import Decimal
 from importlib import import_module
 from pathlib import Path
+from typing import Literal
 
 import httpx
 import pytest
@@ -16,11 +17,14 @@ from backend import (
     judge,
     regrade,
     round_api,
+    round_changes,
     round_store,
     runs,
+    runtime_schedule,
     schema,
     store,
     version_scores,
+    worker_client,
 )
 from backend.main import app
 from backend.tests.claim_fixture import stage_payout
@@ -38,10 +42,44 @@ def client(tmp_path, monkeypatch):
         yield api
 
 
-def open_round(client):
-    result = client.post(ROUND + "/open", json={"handler_id": "HND-01"})
-    assert result.status_code == 200
-    return result.json()
+def open_round(_client, identifier="round-test"):
+    with store.database(write=True) as db:
+        return round_store.open_round(db, identifier, "HND-01")
+
+
+def resolve_round(identifier="round-test"):
+    with store.database(write=True) as db:
+        return round_changes.resolve(
+            db,
+            round_store.read(db, identifier),
+            True,
+            "",
+            "HND-01",
+        )
+
+
+def seed_run(
+    identifier,
+    *,
+    dataset: Literal["held_out", "evaluation"] = "held_out",
+    tiny=False,
+    round_id=None,
+):
+    with store.database(write=True) as db:
+        return runs.create(
+            db,
+            runs.RegisterRun(
+                run_id=identifier,
+                dataset=dataset,
+                tiny=tiny,
+                concurrency=1,
+                model=model_choice.DEFAULT_MODEL,
+                reasoning_effort="low",
+                version=1,
+                skip_claims=[],
+                round_id=round_id,
+            ),
+        )
 
 
 def change():
@@ -151,24 +189,11 @@ def test_workspace_reads_require_a_handler_and_show_the_open_round(client):
 
 def test_workspace_batches_saved_scores_and_round_costs(client):
     open_round(client)
-    client.post(
-        "/api/agent/runs",
-        json={
-            "run_id": "full-held-out",
-            "dataset": "held_out",
-            "tiny": False,
-            "concurrency": 1,
-            "model": model_choice.DEFAULT_MODEL,
-            "reasoning_effort": "low",
-            "version": 1,
-            "skip_claims": [],
-            "round_id": "round-test",
-        },
-    ).raise_for_status()
+    seed_run("full-held-out", round_id="round-test")
     path = "/api/evaluations/full-held-out"
     claims = client.get(path).json()["items"]
     with store.database(write=True) as db:
-        runs.finish(db, "full-held-out", "finished")
+        runtime_schedule.update_run(db, "full-held-out", "finished")
         db.execute(
             schema.grades.insert().values(
                 claim_id=claims[0]["claim_id"], value=json.dumps(judge.empty(cost=0.01))
@@ -207,12 +232,9 @@ def test_workspace_batches_saved_scores_and_round_costs(client):
 
         for index in range(3):
             url = f"/api/improver/round-{index}"
-            client.post(url + "/open", json={"handler_id": "HND-01"}).raise_for_status()
+            open_round(client, f"round-{index}")
             client.post(url + "/change", json=change()).raise_for_status()
-            client.post(
-                url + "/resolve",
-                json={"approved": True, "reason": "", "handler_id": "HND-01"},
-            ).raise_for_status()
+            resolve_round(f"round-{index}")
             client.post(f"/api/improvement/round-{index}/stop").raise_for_status()
         statements.clear()
         value = client.get("/api/improvement/history").raise_for_status().json()
@@ -250,15 +272,8 @@ def test_budget_and_before_verdict_stop(client):
     proposed = client.post(ROUND + "/change", json=change()).json()
     assert "+Check receipts" in proposed["diff"]
     assert client.get("/api/configuration").json()["current"] == 1
-    client.post("/api/improver/recover")
     assert client.get(ROUND + "/status").json()["status"] == "waiting_change"
-    assert (
-        client.post(
-            ROUND + "/resolve",
-            json={"approved": True, "reason": "", "handler_id": "HND-01"},
-        ).json()["candidate"]
-        == 2
-    )
+    assert resolve_round()["candidate"] == 2
     assert client.get("/api/configuration").json()["current"] == 1
     assert client.post("/api/improvement/round-test/stop").status_code == 200
     assert client.post(ROUND + "/reserve-call").status_code == 409
@@ -268,23 +283,7 @@ def test_budget_and_before_verdict_stop(client):
 
 def test_budget_stops_a_run_and_prevents_claim_start(client):
     open_round(client)
-    assert (
-        client.post(
-            "/api/agent/runs",
-            json={
-                "run_id": "cutoff",
-                "dataset": "held_out",
-                "tiny": False,
-                "concurrency": 1,
-                "model": model_choice.DEFAULT_MODEL,
-                "reasoning_effort": "low",
-                "version": 1,
-                "round_id": "round-test",
-                "skip_claims": [],
-            },
-        ).status_code
-        == 200
-    )
+    seed_run("cutoff", round_id="round-test")
     items = client.get("/api/evaluations/cutoff").json()["items"]
     first, claim_id = (item["claim_id"] for item in items[:2])
     ticket = client.post(
@@ -334,48 +333,28 @@ def test_round_proposal_resume_and_service_guard(client, connected_agent, monkey
     monkeypatch.setattr(improver, "model", SCRIPT.ImproverModel)
     monkeypatch.setattr(improver, "evaluate_version", lambda *_args, **_kw: True)
 
-    def forward(path, data):
-        response = agent.post(f"/improvement{path}", json=data)
-        assert response.is_success, response.text
-        return response.json()
-
-    with connected_agent(client) as agent:
-        monkeypatch.setattr(round_api, "forward", forward)
-        round_id = client.post("/api/improvement").json()["id"]
+    with connected_agent(client):
+        round_id = client.post("/api/improvement").raise_for_status().json()["id"]
         worker = service.app.state.worker
         worker.run_worker.submit(lambda: None).result(timeout=6)
         view = client.get("/api/improvement").json()["rounds"][0]
         assert view["status"] == "waiting_change"
-        worker.running = "An improvement round"
-        for dataset in ("queue", "held_out"):
-            response = agent.post(
-                "/runs", json={"dataset": dataset, "concurrency": 1, "tiny": False}
-            )
-            assert response.status_code == 409
-            assert "An improvement round" in response.json()["detail"]
-        worker.running = None
         with monkeypatch.context() as patch:
-            patch.setattr(worker, "execute", lambda *_args, **_kwargs: True)
-            assert (
-                agent.post(
-                    "/runs", json={"dataset": "queue", "concurrency": 1, "tiny": False}
-                ).status_code
-                == 202
+            patch.setattr(worker_client, "send", lambda *_: None)
+            dispatch = client.post("/api/dispatches", json={"concurrency": 1})
+            assert dispatch.status_code == 202
+            denied = client.post(
+                f"/api/improvement/{round_id}/review",
+                json={"approved": True, "reason": ""},
             )
-            worker.run_worker.submit(lambda: None).result(timeout=6)
-        worker.running = "A dispatch"
-        denied = agent.post(
-            f"/improvement/{round_id}/review",
-            json={
-                "approved": True,
-                "reason": "",
-                "handler_id": "HND-01",
-            },
-        )
-        assert denied.status_code == 409
+            assert denied.status_code == 409
+            assert "A dispatch" in denied.json()["detail"]
+        with store.database(write=True) as db:
+            task = runtime_schedule.execution(db)
+            assert task
+            runtime_schedule.stop_task(db, task, "Test dispatch stopped.")
         assert client.get("/api/improvement").json()["rounds"][0]["reviews"] == []
-        worker.running = None
-    with connected_agent(client) as agent:
+    with connected_agent(client):
         worker = service.app.state.worker
         assert (
             client.get("/api/improvement").json()["rounds"][0]["status"]
@@ -502,20 +481,7 @@ def test_regrade_resumes_missing_items_and_preserves_original_grade(
     client, monkeypatch
 ):
     run_id = "saved-evaluation"
-    client.post(
-        "/api/agent/runs",
-        json={
-            "run_id": run_id,
-            "dataset": "held_out",
-            "tiny": True,
-            "concurrency": 1,
-            "model": model_choice.DEFAULT_MODEL,
-            "reasoning_effort": "low",
-            "version": 1,
-            "skip_claims": [],
-            "round_id": None,
-        },
-    ).raise_for_status()
+    seed_run(run_id, tiny=True)
     path = f"/api/evaluations/{run_id}"
     claim_id = client.get(path).json()["items"][0]["claim_id"]
     original = judge.empty(cost=0.01) | {"grade": 1, "letter": "C"}
@@ -526,7 +492,7 @@ def test_regrade_resumes_missing_items_and_preserves_original_grade(
         "grades": {claim_id: {"grade": 3}},
     }
     with store.database(write=True) as db:
-        runs.finish(db, run_id, "finished")
+        runtime_schedule.update_run(db, run_id, "finished")
         db.execute(
             schema.regrades.insert().values(run_id=run_id, value=json.dumps(previous))
         )
@@ -592,10 +558,7 @@ def test_model_override_wins_over_version(client, monkeypatch, tmp_path: Path):
 def test_version_scores_exclude_small_independent_or_stopped_runs(client, monkeypatch):
     open_round(client)
     client.post(ROUND + "/change", json=change()).raise_for_status()
-    client.post(
-        ROUND + "/resolve",
-        json={"approved": True, "reason": "", "handler_id": "HND-01"},
-    ).raise_for_status()
+    resolve_round()
     with store.database(write=True) as db:
         for run_id, version, round_id, dataset, tiny, status in [
             ("full", 1, "round-test", "held_out", 0, "finished"),
@@ -672,13 +635,12 @@ def test_judge_outage_leaves_decided_claim_ungraded(monkeypatch):
 
 def test_start_timeout_tells_the_handler_to_check_the_round(client, monkeypatch):
     def delayed(*_args, **_kwargs):
-        msg = "Response timed out"
-        raise httpx.ReadTimeout(msg)
+        raise worker_client.uncertain()
 
-    monkeypatch.setattr(round_api.httpx, "post", delayed)
+    monkeypatch.setattr(worker_client, "send", delayed)
     result = client.post("/api/improvement")
     assert result.status_code == 504
-    assert "Check the round" in result.json()["detail"]
+    assert "Reload" in result.json()["detail"]
 
 
 def test_budget_preflight_retries_a_transport_timeout():
@@ -716,14 +678,8 @@ def test_retries_saved_candidate_tool_call_without_reapproval(
             raise httpx.ReadTimeout(msg)
         return False
 
-    def forward(path, data):
-        response = agent.post(f"/improvement{path}", json=data)
-        response.raise_for_status()
-        return response.json()
-
     monkeypatch.setattr(improver, "evaluate_version", execute)
-    with connected_agent(client) as agent:
-        monkeypatch.setattr(round_api, "forward", forward)
+    with connected_agent(client):
         round_id = client.post("/api/improvement").raise_for_status().json()["id"]
         worker = service.app.state.worker
         worker.run_worker.submit(lambda: None).result(timeout=6)
@@ -737,7 +693,7 @@ def test_retries_saved_candidate_tool_call_without_reapproval(
         assert record["verdict"] is None
         assert improver.can_resume_evaluation(worker.saver(), round_id)
 
-    with connected_agent(client) as agent:
+    with connected_agent(client):
         response = client.post(f"/api/improvement/{round_id}/resume")
         assert response.status_code == 202, response.text
         worker = service.app.state.worker
@@ -750,9 +706,4 @@ def test_retries_saved_candidate_tool_call_without_reapproval(
         assert record["verdict"] == "rolled_back"
         assert record["status"] == "waiting_recipe"
         assert attempts == [(1, True), (2, False), (2, False)]
-        assert (
-            agent.post(
-                f"/improvement/{round_id}/resume", json={"handler_id": "HND-01"}
-            ).status_code
-            == 409
-        )
+        assert client.post(f"/api/improvement/{round_id}/resume").status_code == 409

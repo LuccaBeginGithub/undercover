@@ -3,7 +3,7 @@
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from starlette.concurrency import run_in_threadpool
 
 from backend import (
@@ -19,11 +19,19 @@ from backend import (
     reviews,
     round_api,
     runs,
+    runtime_schedule,
     settlement,
     store,
     worker_client,
 )
 from backend.setup_db import prepare_database
+from undercover_core.service_auth import AGENT_KEY_HEADER
+from undercover_core.work_identity import (
+    CLAIM_WORK_HEADER,
+    EXECUTION_HEADER,
+    WorkIdentity,
+    identity,
+)
 
 
 @asynccontextmanager
@@ -38,6 +46,25 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="UnderCover", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def worker_identity(request: Request, call_next):
+    headers = request.headers
+    position = identity.set(
+        WorkIdentity(
+            headers.get(EXECUTION_HEADER),
+            headers.get(CLAIM_WORK_HEADER),
+            AGENT_KEY_HEADER in headers,
+        )
+    )
+    try:
+        return await call_next(request)
+    finally:
+        identity.reset(position)
+
+
+app.include_router(runtime_schedule.router)
 app.include_router(auth.router)
 app.include_router(agent_api.router)
 app.include_router(agent_api.tools)

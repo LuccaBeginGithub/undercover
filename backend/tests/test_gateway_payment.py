@@ -29,7 +29,9 @@ def test_graph_gateway_refusal_holds_for_a_handler(
                 )
             spec = APP_TOOLS[name.removeprefix(APP_PREFIX)]
             target, data = spec.request(arguments)
-            response = client.request(spec.method, target, json=data or None)
+            response = client.request(
+                spec.method, target, json=data or None, headers=_remote.work_headers
+            )
             return backend_value(
                 httpx.Response(
                     response.status_code,

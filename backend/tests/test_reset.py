@@ -68,6 +68,8 @@ def test_reset_reseeds_claims(tmp_path, monkeypatch, capsys):
     "active_review",
     [
         """INSERT INTO swarm_runs
+        (id, dataset, tiny, concurrency, model, reasoning_effort, status, started_at,
+         finished_at)
         VALUES ('run', 'queue', 0, 3, 'stub', 'low', 'running', '2026-01-01', NULL)""",
         "INSERT INTO reviews VALUES ('CLM-1001', 'active')",
     ],

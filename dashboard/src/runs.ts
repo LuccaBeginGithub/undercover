@@ -14,6 +14,8 @@ export interface RunClaim {
 export interface Run {
   id: string;
   status: "running" | "finished" | "stopped";
+  recoverable?: boolean;
+  stop_reason?: string | null;
   concurrency: number;
   items: RunClaim[];
   outcomes: Record<Outcome, number>;

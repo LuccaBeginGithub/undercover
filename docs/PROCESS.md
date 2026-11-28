@@ -59,3 +59,9 @@ Use a dedicated verification database for one `npm run seed`. With the default m
 ## Live context checks
 
 Seed a dedicated verification database once. Use the direct context route with memory disabled, run CLM-1005 followed by CLM-1006, dispatch the remaining claims at 25, and run the evaluation set's five tiny claims. Use Playwright and a handler session to check the decisions and source provenance in the built dashboard. Record model and judge spend in `docs/STATUS.md`. In a disposable PostgreSQL Compose project, verify the gateway ceiling, customer-scoped retrieval of the extracted CLM-1005 note for CLM-1006, and reset of the product's memory records.
+
+## Live Runtime checks
+
+Seed a dedicated verification database once and use the direct context route with memory disabled. Sign in as Dana through Playwright. Start a 25-agent dispatch, confirm a competing start gets 409, send one held decision back with a note and check the prior and revised decisions. Sign off a second held claim and run the evaluation set's five tiny claims. Record outcomes and costs in `docs/STATUS.md`.
+
+Run `uv run pytest --no-cov -q backend/tests/test_runtime.py` with `UNDERCOVER_RUNTIME_TEST_DATABASE_URL` set to a disposable PostgreSQL server and a role that can create test databases. Without that setting the PostgreSQL cases are skipped and the SQLite cases run. In a disposable Compose project, scale the agent to two replicas, stop the worker running a saved review and verify that the next dispatch after expiry resumes its checkpoint and records one decision and payment.

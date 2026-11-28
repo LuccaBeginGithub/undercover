@@ -78,9 +78,11 @@ class McpRemote:
     url: str
     key: str = ""
     source: Source = "context"
+    work_headers: dict[str, str] | None = None
 
     def headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self.key}"} if self.key else {}
+        headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
+        return headers | (self.work_headers or {})
 
     async def result(
         self, tool: str, arguments: dict, *, client: httpx.AsyncClient | None = None

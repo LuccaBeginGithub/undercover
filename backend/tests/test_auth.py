@@ -28,8 +28,7 @@ def test_agent_and_handler_route_matrix(tmp_path, monkeypatch):
             ("POST", "/api/agent/threads/thread/model-call", 200),
             ("PUT", "/api/agent/work-slices/work/calls/1", 422),
             ("POST", "/api/agent/runs", 422),
-            ("POST", "/api/improver/round/open", 422),
-            ("POST", "/api/improver/round/resolve", 422),
+            ("POST", "/api/improver/round/accept", 422),
             ("GET", "/api/agent/configuration", 200),
         ]:
             assert client.request(method, path).status_code == 401, path
@@ -82,17 +81,27 @@ def test_missing_agent_key_keeps_backend_available(tmp_path, monkeypatch):
         pass
 
 
-def test_worker_requires_agent_key_on_every_work_request():
-    client = TestClient(worker_app, headers={})
-    assert client.get("/health").status_code == 200
-    for path in (
-        "/runs",
-        "/claims/CLM-1001/resume",
-        "/improvement",
-        "/improvement/r/review",
-    ):
-        assert client.post(path).status_code == 401
-        assert client.post(path, headers={AGENT_KEY_HEADER: "wrong"}).status_code == 401
+def test_worker_requires_agent_key_on_every_work_request(tmp_path, monkeypatch):
+    monkeypatch.setenv("UNDERCOVER_DB", str(tmp_path / "worker-auth.db"))
+    with TestClient(worker_app, headers={}) as client:
+        assert (
+            client.post("/invocations", json={"operation": "health"}).status_code == 200
+        )
+        for payload in (
+            {"operation": "work_run", "run_id": "r"},
+            {"operation": "resume_claim", "claim_id": "CLM-1001"},
+            {"operation": "work_round", "round_id": "r"},
+            {"operation": "carry_round_on", "round_id": "r", "proposal_id": "p"},
+        ):
+            assert client.post("/invocations", json=payload).status_code == 401
+            assert (
+                client.post(
+                    "/invocations",
+                    json=payload,
+                    headers={"Authorization": "Bearer wrong"},
+                ).status_code
+                == 401
+            )
 
 
 def test_requires_valid_handler(tmp_path, monkeypatch):

@@ -9,6 +9,7 @@ from undercover_core.activity import Lookup, ToolEvent
 from undercover_core.mcp_client import McpRemote, ToolRefusal, backend_value
 from undercover_core.mcp_server import CONTEXT_URL
 from undercover_core.tool_contracts import APP_PREFIX, APP_TOOLS, CONTEXT_PREFIX
+from undercover_core.work_identity import CLAIM_WORK_HEADER, EXECUTION_HEADER
 
 
 def ignore_event(_event: ToolEvent) -> None:
@@ -27,7 +28,16 @@ class ClaimRoute:
         self.emit = emit
         url = os.getenv("UNDERCOVER_GATEWAY_URL", "").strip()
         self.gateway = (
-            McpRemote(url, os.getenv("UNDERCOVER_GATEWAY_KEY", ""), "gateway")
+            McpRemote(
+                url,
+                os.getenv("UNDERCOVER_GATEWAY_KEY", ""),
+                "gateway",
+                {
+                    key: client.headers[key]
+                    for key in (EXECUTION_HEADER, CLAIM_WORK_HEADER)
+                    if key in client.headers
+                },
+            )
             if url
             else None
         )

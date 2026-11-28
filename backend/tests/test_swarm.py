@@ -1,14 +1,13 @@
 from collections import Counter
 from threading import Event, Lock
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.exceptions import ModelRateLimitError, ModelTimeoutError
 
 from agent import main
 from agent.checkpoints import open_saver
-from backend import agent_service, evaluations, store
+from backend import evaluations, runs, store, worker_client
 from backend.main import app
 from backend.tests.test_durable import ScriptedModel, approval, call, call_count
 
@@ -36,14 +35,16 @@ def limit_queue(*claims):
 
 def test_dashboard_start_without_service(client, monkeypatch):
     def offline(*args, **kwargs):
-        raise httpx.ConnectError("offline")
+        raise worker_client.DeliveryError(
+            503, "The agent service is unavailable.", True
+        )
 
-    monkeypatch.setattr(agent_service.httpx, "post", offline)
+    monkeypatch.setattr(worker_client, "send", offline)
     assert client.post(DISPATCH, json={"concurrency": 26}).status_code == 422
     result = client.post(DISPATCH, json={"concurrency": 3})
     assert result.status_code == 503
     assert "unavailable" in result.json()["detail"]
-    assert client.get(LATEST).json() is None
+    assert client.get(LATEST).json()["status"] == "stopped"
 
 
 def test_parallel_dispatch_and_shared_run_guard(client, connected_agent, monkeypatch):
@@ -252,10 +253,17 @@ def test_stopped_runs_remain_visible(client, connected_agent):
         "version": None,
         "round_id": None,
     }
-    assert client.post("/api/agent/runs", json=spec).status_code == 200
+    with store.database(write=True) as db:
+        runs.create(db, runs.RegisterRun(**spec))
+        db.exec_driver_sql(
+            "UPDATE swarm_runs SET started_at='2000-01-01T00:00:00+00:00' "
+            "WHERE id='interrupted'"
+        )
     assert client.get(f"{EVAL}/interrupted").json()["status"] == "running"
     with connected_agent(client):
-        pass
+        assert client.get(f"{EVAL}/interrupted").json()["status"] == "running"
+        limit_queue()
+        client.post(DISPATCH, json={"concurrency": 1}).raise_for_status()
     result = client.get(f"{EVAL}/interrupted").json()
     assert result["status"] == "stopped"
     assert result["scores"]["straight_through"] == 0

@@ -2,25 +2,28 @@
 
 import json
 from typing import Literal
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import Connection, case, func, select, text
 
 from backend import (
-    agent_service,
     claim_work,
     configuration,
     evaluations,
     judge,
     metrics,
     round_store,
+    runtime_schedule,
     schema,
     store,
 )
 from backend.auth import SignedIn
 from undercover_core.contracts import Concurrency, RunStart
+from undercover_core.model_choice import DEFAULT_MODEL, select_model
 from undercover_core.service_auth import require_agent
+from undercover_core.work_identity import current_work
 
 router = APIRouter(prefix="/api")
 agent_router = APIRouter(
@@ -51,6 +54,7 @@ class FinishRun(BaseModel):
 
 
 def queue_candidates(db: Connection, excluded: set[str]) -> list[str]:
+    excluded = excluded | claim_work.active_ids(db)
     rows = db.execute(
         text("""
         SELECT c.id, c.evidence FROM claims c
@@ -61,7 +65,7 @@ def queue_candidates(db: Connection, excluded: set[str]) -> list[str]:
     ordered = sorted(
         (json.loads(row.evidence).get("submitted_on", ""), row.id)
         for row in rows
-        if row.id not in excluded and not claim_work.active(db, row.id)
+        if row.id not in excluded
     )
     return [claim_id for _, claim_id in ordered]
 
@@ -178,6 +182,8 @@ def details(db: Connection, run: dict) -> dict:
     )
     return {
         **run,
+        "recoverable": run["status"] == "running"
+        and runtime_schedule.run_expired(db, run),
         "version": binding["version"] if binding else None,
         "round_id": binding["round_id"] if binding else None,
         "tiny": bool(run["tiny"]),
@@ -192,36 +198,42 @@ def details(db: Connection, run: dict) -> dict:
     }
 
 
-def finish(db: Connection, run_id: str, status: str) -> bool:
-    table = schema.runs
-    changed = db.execute(
-        table.update()
-        .where(table.c.id == run_id, table.c.status == "running")
-        .values(status=status, finished_at=store.utc_now())
-    )
-    if not changed.rowcount:
-        return False
-    members = schema.run_claims
-    rows = items(db, run_id)
-    for row in rows:
-        db.execute(
-            members.update()
-            .where(members.c.run_id == run_id, members.c.claim_id == row["claim_id"])
-            .values(
-                final_status=row["status"],
-                final_outcome=row["outcome"],
-                final_cents=row["cents"],
-            )
+def start(spec: RunStart, handler_id: str) -> dict:
+    run_id = str(uuid4())
+    name = select_model()
+    effort = "low" if name == DEFAULT_MODEL else "default"
+    with store.database(write=True) as db:
+        runtime_schedule.reached_gate(db)
+        create(
+            db,
+            RegisterRun(
+                **spec.model_dump(),
+                run_id=run_id,
+                model=name,
+                reasoning_effort=effort,
+                skip_claims=[],
+                version=None,
+                round_id=None,
+            ),
         )
-
-    return True
+        task_id = runtime_schedule.reserve(
+            db,
+            run_id,
+            "dispatch" if spec.dataset == "queue" else "evaluation",
+            "work_run",
+            handler_id,
+        )
+    return runtime_schedule.deliver(
+        {"operation": "work_run", "run_id": run_id}, run_id, task_id
+    )
 
 
 @router.post("/dispatches", operation_id="start_dispatch", status_code=202)
-def start_dispatch(spec: DispatchStart, _handler: SignedIn) -> dict:
-    """Ask the agent service to start a claims dispatch."""
-    return agent_service.start(
-        dict(concurrency=spec.concurrency, dataset="queue", tiny=False)
+def start_dispatch(spec: DispatchStart, handler: SignedIn) -> dict:
+    """Create and schedule a claims dispatch for the signed-in handler."""
+    return start(
+        RunStart(concurrency=spec.concurrency, dataset="queue", tiny=False),
+        handler.handler_id,
     )
 
 
@@ -244,9 +256,9 @@ def latest_dispatch(_handler: SignedIn) -> dict | None:
 
 
 @router.post("/evaluations", operation_id="start_evaluation", status_code=202)
-def start_evaluation(spec: EvaluationStart, _handler: SignedIn) -> dict:
-    """Ask the agent service to evaluate one labelled dataset."""
-    return agent_service.start(spec.model_dump())
+def start_evaluation(spec: EvaluationStart, handler: SignedIn) -> dict:
+    """Create and schedule an evaluation of one labelled dataset."""
+    return start(RunStart(**spec.model_dump()), handler.handler_id)
 
 
 @router.get("/evaluations", operation_id="list_evaluations")
@@ -292,16 +304,21 @@ def read_evaluation(run_id: str, _handler: SignedIn) -> dict:
 
 @agent_router.post("", operation_id="register_swarm_run")
 def register_run(spec: RegisterRun) -> dict:
-    """Create a run and save the claims assigned to it."""
+    """Create an evaluation under an active improvement round."""
     with store.database(write=True) as db:
+        if not spec.round_id or spec.dataset == "queue":
+            raise HTTPException(409, "Only the handler can start standalone work.")
+        runtime_schedule.require_owner(db, current_work().execution, spec.round_id)
+        round_store.require_open(round_store.read(db, spec.round_id))
         ids = create(db, spec)
     return {"id": spec.run_id, "claims": ids}
 
 
-@agent_router.get("/{run_id}/assignment", operation_id="read_run_assignment")
+@agent_router.post("/{run_id}/accept", operation_id="accept_run_assignment")
 def assignment(run_id: str) -> dict:
-    """Read the saved configuration and claims assigned to a running task."""
-    with store.database() as db:
+    """Accept the saved configuration and claims assigned to a running task."""
+    with store.database(write=True) as db:
+        task = runtime_schedule.accept(db, run_id, "work_run")
         table = schema.runs
         row = db.execute(select(table).where(table.c.id == run_id)).mappings().first()
         if not row or row["status"] != "running":
@@ -315,6 +332,7 @@ def assignment(run_id: str) -> dict:
             )
         )
     return {
+        "execution_id": task["id"],
         "claims": claims,
         "dataset": row["dataset"],
         "tiny": bool(row["tiny"]),
@@ -351,32 +369,22 @@ def grade_run(run_id: str) -> list[dict]:
 def finish_run(run_id: str, outcome: FinishRun) -> dict:
     """Capture final claim state and grade completed evaluations."""
     with store.database() as db:
+        owner = runtime_schedule.owner(db, run_id)
+        runtime_schedule.guard_managed(db, current_work().execution, owner, lock=False)
         cutoff = not round_store.can_start_claim(db, run_id)
     stopped = outcome.stopped or cutoff
     grades = [] if stopped else grade_run(run_id)
     with store.database(write=True) as db:
-        if finish(db, run_id, "stopped" if stopped else "finished") and grades:
-            db.execute(schema.grades.insert(), grades)
-    return {"id": run_id, "stopped": stopped}
-
-
-@agent_router.post("/stop-running", operation_id="stop_interrupted_runs")
-def stop_running() -> dict:
-    """Mark runs left active by the previous service as stopped."""
-    with store.database(write=True) as db:
-        table = schema.runs
-        rows = db.execute(
-            select(table.c.id, table.c.dataset).where(table.c.status == "running")
-        ).all()
-        for row in rows:
-            finish(db, row.id, "stopped")
-        pending = db.scalars(
-            select(schema.evaluation_copies.c.run_id)
-            .join(
-                schema.reviews,
-                schema.reviews.c.claim_id == schema.evaluation_copies.c.claim_id,
+        receipt = current_work().execution
+        runtime_schedule.guard_managed(db, receipt, owner)
+        reason = "The agent could not finish this run." if stopped else None
+        if (
+            runtime_schedule.update_run(
+                db, run_id, "stopped" if stopped else "finished", reason
             )
-            .distinct()
-        ).all()
-        evaluations = set(pending) | {row.id for row in rows if row.dataset != "queue"}
-    return {"stopped": len(rows), "evaluations": sorted(evaluations)}
+            and grades
+        ):
+            db.execute(schema.grades.insert(), grades)
+        if receipt and owner == run_id:
+            runtime_schedule.release(db, receipt)
+    return {"id": run_id, "stopped": stopped}

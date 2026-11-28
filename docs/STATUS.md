@@ -1,6 +1,6 @@
 # UnderCover development status
 
-The backend stores claims, settlement records, run membership and work metrics in SQLAlchemy Core. The agent service runs a dispatcher and a checkpointed claim graph. Start one backend and one agent process for local development.
+The backend stores claims, settlement records, execution ownership, run membership and work metrics in SQLAlchemy Core. The private agent service runs a dispatcher and a checkpointed claim graph. Start one backend and one agent process for local development.
 
 ## Run locally
 
@@ -24,7 +24,7 @@ New claim attempts screen all customer-submitted evidence before claim reasoning
 
 The explanation judge defaults to `qwen/qwen3.7-plus` and can be set separately with `UNDERCOVER_JUDGE_MODEL`. Use [the regrading procedure](PROCESS.md#live-improvement-checks) to apply a replacement to saved evaluations.
 
-Use the Supabase session pooler URI in `DATABASE_URL` for the `undercover` schema. With `DATABASE_URL` unset, the stack uses `undercover.sqlite3`. Use `UNDERCOVER_DB` to select another SQLite file. The agent service defaults to `http://127.0.0.1:8002` and can be configured through `UNDERCOVER_AGENT`.
+Use a PostgreSQL or Supabase pooler URI in `DATABASE_URL` for the `undercover` schema. With `DATABASE_URL` unset, the stack uses `undercover.sqlite3`. Set the same `UNDERCOVER_DB` on the backend and worker to use another SQLite file. The agent service defaults to `http://127.0.0.1:8002` and can be configured through `UNDERCOVER_AGENT`.
 
 ## Run with Docker Compose
 
@@ -41,6 +41,8 @@ docker compose -f compose.yaml -f compose.postgres.yaml up --build -d --wait
 ```
 
 Open the dashboard at `http://127.0.0.1:8000`. Use `UNDERCOVER_PORT` to select a different host port. Compose prepares the database before starting the services. To run the built dashboard directly on a machine with uv, use `npm run build` and `uv run --env-file .env -m uvicorn backend.main:app`. The API still works without a dashboard build. The filtered agent contract is at `/api/agent/openapi.json`.
+
+To run two worker replicas on the same test database, add `--scale agent=2` to the Compose command. Each worker keeps a separate checkpoint pool of up to four connections.
 
 ## Dispatch and sign-off
 
@@ -59,6 +61,10 @@ Queue approvals waiting for sign-off pause their claim checkpoint. Sign-off wake
 Dana can also send a held decision back with a note. The claim keeps the earlier decision, note, author and time. The worker uses the saved thread for a new review with a fresh model-call allowance. If the notification fails, a dispatch can take the claim in submission order. A live review reservation prevents a second worker from taking the same claim.
 
 The worker exposes its readiness through `GET /ping` and `POST /invocations` with `{"operation":"health"}`. Work requests on the private invocation endpoint use the service key as a Bearer credential. The PostgreSQL connections disable automatically prepared statements and select the application schema inside each transaction.
+
+Dispatch, standalone evaluation and a working improvement round share one execution slot. An improvement round releases it while waiting for a proposal review. Claim resumes have separate reservations and can run alongside the shared work. The worker sends a heartbeat once a minute. After five quiet minutes, the next start marks the old work stopped and records the reason. When a round stops, any active child evaluation stops with it. Restarting a worker leaves work that is still owned intact.
+
+When a start returns a delivery timeout, reload the run or round page to check the saved record. The backend preserves it while the worker's acceptance is uncertain. If a previous dispatch stops, start a new one to recover its unfinished claim checkpoints.
 
 Use `uv run -m agent CLM-1001` to start or resume one named claim with the services running.
 
@@ -209,3 +215,19 @@ In a disposable PostgreSQL Compose project, the gateway refused $1,000.01. With 
 The tracing test verifies claim session IDs, run tags and operation without Langfuse credentials. Langfuse v2 returned the expected session and run tag for a live evaluation. The individual and dispatch samples were unavailable in the hosted records.
 
 The gateway reuses separate HTTP connections to the backend and FastMCP services. After a local dispatch test timed out, the suite passed with connection reuse in a temporary copy without an `.env` file. It ran 110 Python tests, 13 dashboard tests, four isolated service import checks and nine Playwright tests.
+
+### Runtime verification
+
+Playwright used the built dashboard, Dana's existing hosted Supabase Auth account and one seed in a disposable SQLite database. The agent used direct FastMCP calls and `deepseek/deepseek-v4.1-flash-1017` with customer memory disabled. The live Chromium session used a local certificate override after its first sign-in request failed. The HTTPS Auth preflight and the backend's verification of Dana's token succeeded.
+
+| Live check | Result | Recorded cost |
+| --- | --- | ---: |
+| Dispatch at 25 | 26 claims in 104.10 s, including 15 approvals, five declines and six referrals. A competing evaluation returned 409. | $0.086331 |
+| Send-back | CLM-1003 kept Dana's note and the previous decision. The revised $3,750.00 approval awaited sign-off. | $0.002444 |
+| Sign-off | CLM-1008 recorded Dana's $2,240.00 simulated payment. | $0.00 |
+| Tiny evaluation | Five results at 100% decision and payout accuracy. Qwen3.7 Plus graded all five. | $0.013262 |
+| **Total** | Includes $0.005793 of screening and $0.001074 of explanation judging. | **$0.102037** |
+
+In a disposable PostgreSQL Compose project with two worker replicas, one worker was killed after saving nine checkpoints. The test moved its receipt timestamp past the five-minute cutoff. The other worker resumed CLM-1001 on the same thread and recorded one decision and one $420.00 simulated payment. The original dispatch showed “The agent stopped answering.” The surviving worker returned `{"healthy":true}` to the invocation health check.
+
+`npm run check` passed from a copy without `.env`. It ran 136 Python tests, 13 dashboard tests, four isolated service imports and 10 Playwright tests. The separate Runtime integration suite passed 22 cases split between SQLite and PostgreSQL. Direct PostgreSQL and PgBouncer in transaction mode each saved and reloaded 20 checkpoints with the expected schema and zero prepared statements.

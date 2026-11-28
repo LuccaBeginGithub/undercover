@@ -17,18 +17,55 @@ def live(heartbeat: str, now: str) -> bool:
 
 
 def active(db: Connection, claim_id: str) -> bool:
+    return bool(active_ids(db, claim_id))
+
+
+def active_ids(db: Connection, claim_id: str | None = None) -> set[str]:
     lease, work, run = schema.claim_leases, schema.work_slices, schema.runs
-    row = db.execute(
-        select(lease.c.heartbeat_at, work.c.run_id, run.c.status)
+    task = schema.runtime_executions
+    query = (
+        select(
+            lease.c.claim_id,
+            lease.c.heartbeat_at,
+            work.c.run_id,
+            run.c.status,
+            lease.c.execution_id,
+            task.c.heartbeat_at.label("parent_heartbeat"),
+            task.c.released_at,
+        )
         .join(work, work.c.id == lease.c.work_id)
         .outerjoin(run, run.c.id == work.c.run_id)
-        .where(lease.c.claim_id == claim_id)
-    ).first()
-    return bool(
-        row
-        and live(row.heartbeat_at, store.utc_now())
-        and (row.run_id is None or row.status == "running")
+        .outerjoin(task, task.c.id == lease.c.execution_id)
     )
+    if claim_id is not None:
+        query = query.where(lease.c.claim_id == claim_id)
+    now = store.utc_now()
+    return {
+        row.claim_id
+        for row in db.execute(query)
+        if row.released_at is None
+        and live(row.parent_heartbeat or row.heartbeat_at, now)
+        and (row.run_id is None or row.status == "running")
+    }
+
+
+def skip_taken_claim(db: Connection, claim_id: str, run_id: str) -> None:
+    lease, member, work = schema.claim_leases, schema.run_claims, schema.work_slices
+    standalone = db.scalar(
+        select(lease.c.work_id)
+        .join(work, work.c.id == lease.c.work_id)
+        .where(lease.c.claim_id == claim_id, work.c.run_id.is_(None))
+    )
+    if standalone:
+        db.execute(
+            member.delete().where(
+                member.c.run_id == run_id,
+                member.c.claim_id == claim_id,
+                ~select(work.c.id)
+                .where(work.c.claim_id == claim_id, work.c.run_id == run_id)
+                .exists(),
+            )
+        )
 
 
 def release(db: Connection, claim_id: str, work_id: str | None = None) -> None:

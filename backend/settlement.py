@@ -8,7 +8,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import Connection, select
 
-from backend import agent_client, calculations, claim_work, references, schema, store
+from backend import calculations, claim_work, references, schema, store, worker_client
 from backend.auth import Handler, Senior
 from undercover_core.service_auth import require_agent
 
@@ -358,7 +358,7 @@ def settle_legacy_signoffs() -> None:
 def sign_off(claim_id: str, handler: Senior, tasks: BackgroundTasks) -> dict:
     """Record a senior handler's sign-off and pay the approved amount once."""
     result = save_signoff(claim_id, handler.handler_id)
-    tasks.add_task(agent_client.notify, f"/claims/{claim_id}/handler-resume")
+    tasks.add_task(worker_client.claim_notice, claim_id)
     return result
 
 
@@ -370,6 +370,8 @@ def return_decision(claim_id: str, note: str, handler: Handler) -> dict:
         if row["status"] != "waiting_for_sign_off":
             raise HTTPException(409, "This claim is not waiting for sign-off.")
         decision = store.decision_detail(row)
+        if decision is None:
+            raise HTTPException(409, "This claim has no saved approval to review.")
         db.execute(
             schema.returned_decisions.insert().values(
                 claim_id=claim_id,
@@ -377,7 +379,9 @@ def return_decision(claim_id: str, note: str, handler: Handler) -> dict:
                 handler_name=handler.name,
                 note=note,
                 returned_at=store.utc_now(),
-                decision=json.dumps(decision),
+                decision=json.dumps(
+                    decision | {"approval_limit_cents": row["approval_limit_cents"]}
+                ),
             )
         )
         claim_work.freeze_held(db, claim_id, row["decision_cents"])
@@ -401,5 +405,5 @@ def send_back(
 ) -> dict:
     """Send a held decision back for review with a senior handler's note."""
     result = return_decision(claim_id, action.note, handler)
-    tasks.add_task(agent_client.notify, f"/claims/{claim_id}/handler-resume")
+    tasks.add_task(worker_client.claim_notice, claim_id)
     return result

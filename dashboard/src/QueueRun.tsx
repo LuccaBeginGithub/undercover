@@ -15,6 +15,7 @@ export function QueueRun({ run }: { readonly run: Run }) {
         {" · "}
         {seconds(run.seconds)} elapsed · {seconds(run.claim_seconds)} claim work
       </p>
+      {run.stop_reason && <p>{run.stop_reason}</p>}
       {run.missing_usage > 0 && (
         <p>Cost unavailable for {run.missing_usage} model replies.</p>
       )}

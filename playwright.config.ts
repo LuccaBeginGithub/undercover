@@ -1,7 +1,15 @@
 import { defineConfig } from "@playwright/test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const apiURL = "http://127.0.0.1:8011";
 const dashboardURL = "http://127.0.0.1:5181";
+const workspace = mkdtempSync(join(tmpdir(), "undercover-e2e-"));
+const testDatabase = join(workspace, "claims.sqlite3");
+process.once("exit", () => {
+  rmSync(workspace, { recursive: true, force: true });
+});
 export default defineConfig({
   testDir: "e2e",
   workers: 1,
@@ -23,6 +31,7 @@ export default defineConfig({
     {
       command: "uv run -m e2e.pilot_server --port 8011",
       env: {
+        UNDERCOVER_E2E_DB: testDatabase,
         UNDERCOVER_AGENT: "http://127.0.0.1:8003",
         VITE_SUPABASE_URL: "http://127.0.0.1:8012",
       },
@@ -46,6 +55,7 @@ export default defineConfig({
     {
       command: "uv run -m e2e.pilot_server --agent --port 8003",
       env: {
+        UNDERCOVER_E2E_DB: testDatabase,
         PILOT_TEST_DELAY: "0.4",
         UNDERCOVER_API_URL: apiURL,
         UNDERCOVER_CONTEXT: "http://127.0.0.1:8013/mcp",
@@ -53,7 +63,7 @@ export default defineConfig({
         UNDERCOVER_GATEWAY_URL: "http://127.0.0.1:8014/mcp",
         UNDERCOVER_GATEWAY_KEY: "offline-undercover-gateway-fixture-key",
       },
-      url: "http://127.0.0.1:8003/health",
+      url: "http://127.0.0.1:8003/ping",
       reuseExistingServer: false,
     },
     {

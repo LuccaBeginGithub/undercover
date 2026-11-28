@@ -10,12 +10,13 @@ from langgraph.graph import END, START, StateGraph
 
 from agent import graph, main, service
 from agent.checkpoints import open_saver
-from backend import agent_client, reviews, schema, store
+from backend import reviews, schema, store, worker_client
 from backend.main import app
 from backend.tests.claim_fixture import CalculatingModel, stage_payout
+from undercover_core.service_auth import agent_key
 
 CLAIM = "/api/claims/CLM-1001"
-NOTIFY = agent_client.notify
+NOTIFY = worker_client.claim_notice
 
 
 class ScriptedModel(CalculatingModel):
@@ -77,10 +78,10 @@ def test_signoff_pays_during_agent_downtime(client, connected_agent, monkeypatch
         assert any(write[1] == "__interrupt__" for write in saved.pending_writes or [])
 
     def unavailable(*_args, **_kwargs):
-        raise httpx.ConnectError("service offline")
+        raise worker_client.DeliveryError(503, "service offline", True)
 
-    monkeypatch.setattr(agent_client, "notify", NOTIFY)
-    monkeypatch.setattr(agent_client.httpx, "post", unavailable)
+    monkeypatch.setattr(worker_client, "claim_notice", NOTIFY)
+    monkeypatch.setattr(worker_client, "send", unavailable)
     paid = client.post(CLAIM + "/sign-off", json={"handler_id": "HND-01"}).json()
     assert paid["status"] == "decided"
     saved = client.get(CLAIM).json()
@@ -111,7 +112,12 @@ def test_paid_review_resumes_after_worker_restart(client, connected_agent, monke
 
     with connected_agent(client) as worker:
         service.app.state.worker.memory = Memory()
-        assert worker.post("/claims/CLM-1001/handler-resume").status_code == 409
+        refused = worker.post(
+            "/invocations",
+            json={"operation": "resume_claim", "claim_id": "CLM-1001"},
+            headers={"Authorization": f"Bearer {agent_key()}"},
+        )
+        assert "refused" in refused.json()
         assert client.post(CLAIM + "/sign-off").json()["payment"]["amount"] == 1100
     assert remembered[0]["handler_id"] == "HND-01"
     assert call_count(thread) == 2

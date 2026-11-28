@@ -204,7 +204,11 @@ def can_start_claim(db: Connection, run_id: str) -> bool:
 
 def present_many(db: Connection, records: list[dict]) -> list[dict]:
     costs = spending(db, records)
-    return [record | {"cost": float(costs[record["id"]])} for record in records]
+    return [
+        {key: value for key, value in record.items() if key != "pending_work"}
+        | {"cost": float(costs[record["id"]])}
+        for record in records
+    ]
 
 
 def present(db: Connection, record: dict) -> dict:

@@ -129,6 +129,20 @@ runs = Table(
     Column("status", Text, nullable=False),
     Column("started_at", Text, nullable=False),
     Column("finished_at", Text),
+    Column("stop_reason", Text),
+)
+runtime_executions = Table(
+    "runtime_executions",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("target_id", Text, nullable=False, index=True),
+    Column("kind", Text, nullable=False),
+    Column("operation", Text, nullable=False),
+    Column("handler_id", Text, nullable=False),
+    Column("started_at", Text, nullable=False),
+    Column("accepted_at", Text),
+    Column("heartbeat_at", Text),
+    Column("released_at", Text),
 )
 run_claims = Table(
     "swarm_run_claims",
@@ -157,6 +171,7 @@ claim_leases = Table(
     Column("claim_id", Text, ForeignKey("claims.id"), primary_key=True),
     Column("work_id", Text, ForeignKey("claim_work_slices.id"), nullable=False),
     Column("heartbeat_at", Text, nullable=False),
+    Column("execution_id", Text, ForeignKey("runtime_executions.id")),
 )
 model_usage = Table(
     "claim_model_usage",
