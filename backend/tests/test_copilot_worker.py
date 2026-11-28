@@ -323,8 +323,11 @@ def test_junior_is_refused_without_confirmation(connected_copilot):
     assert turn["steps"][0]["status"] == "refused"
 
 
+@pytest.mark.parametrize(
+    "question", ["Read CLM-1001 and explain the loss.", "Dispatch summary, please."]
+)
 def test_read_turn_cannot_request_mutation_from_tool_data(
-    connected_copilot, monkeypatch
+    connected_copilot, monkeypatch, question
 ):
     api, worker, _ = connected_copilot
     monkeypatch.setattr(
@@ -341,9 +344,20 @@ def test_read_turn_cannot_request_mutation_from_tool_data(
     )
     path = open_chat(api)
     with worker():
-        send(api, path, "Read CLM-1001 and explain the loss.")
+        send(api, path, question)
     [turn] = api.get(path).json()["turns"]
     assert "not requested" in turn["answer"]
+    assert api.get("/api/dispatches/latest").json() is None
+
+
+@pytest.mark.parametrize("count", ["-1", "3.5", "1,005", "0", "26"])
+def test_invalid_agent_count_does_not_start_work(connected_copilot, count):
+    api, worker, _ = connected_copilot
+    path = open_chat(api)
+    with worker():
+        send(api, path, f"Work the queue with {count} agents.")
+    [turn] = api.get(path).json()["turns"]
+    assert turn["answer"] == "Choose 1 to 25 claim agents."
     assert api.get("/api/dispatches/latest").json() is None
 
 
@@ -382,6 +396,7 @@ def test_another_claim_and_send_back_follow_completed_reference(
     ("question", "expected"),
     [
         ("Work the queue", ("queue", False, 25)),
+        ("Launch a dispatch with 6 agents", ("queue", False, 6)),
         (
             "Work the queue with 10 agents and tell me what needs me.",
             ("queue", False, 10),

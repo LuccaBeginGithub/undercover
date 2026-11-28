@@ -9,7 +9,7 @@ def offline_environment(monkeypatch):
     for name in (
         "DATABASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "OPENROUTER_API_KEY",
         "UNDERCOVER_GATEWAY_URL", "UNDERCOVER_CONTEXT", "UNDERCOVER_CUSTOMER_MEMORY_ENABLED",
-        "UNDERCOVER_CONTEXT_KEY",
+        "UNDERCOVER_CONTEXT_KEY", "UNDERCOVER_COPILOT_MEMORY_ENABLED", "UNDERCOVER_COPILOT",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")

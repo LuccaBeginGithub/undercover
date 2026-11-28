@@ -31,6 +31,13 @@ COPY undercover_core ./undercover_core
 USER 65532:65532
 CMD ["uv", "run", "--no-sync", "-m", "uvicorn", "agent.service:app", "--host", "0.0.0.0", "--port", "8002"]
 
+FROM python-base AS copilot
+RUN uv sync --locked --only-group copilot --no-install-project
+COPY agent ./agent
+COPY undercover_core ./undercover_core
+USER 65532:65532
+CMD ["uv", "run", "--no-sync", "-m", "uvicorn", "agent.copilot_service:app", "--host", "0.0.0.0", "--port", "8081"]
+
 FROM python-base AS context
 RUN uv sync --locked --only-group context --no-install-project
 COPY context ./context

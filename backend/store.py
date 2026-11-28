@@ -19,7 +19,13 @@ from backend import configuration, evaluations, schema, work_guard
 from undercover_core.activity import ToolEvent
 from undercover_core.database import POSTGRES_CONNECT_ARGS, POSTGRES_SCOPE, sqlite_path
 from undercover_core.governance import DOCUMENT_FILES, GOVERNANCE, document, read_yaml
-from undercover_core.memory import CUSTOMER_NAMESPACE, MEMORY_LOCK, PENDING_NAMESPACE
+from undercover_core.memory import (
+    CUSTOMER_NAMESPACE,
+    HANDLER_NAMESPACE,
+    HANDLER_PENDING_NAMESPACE,
+    MEMORY_LOCK,
+    PENDING_NAMESPACE,
+)
 from undercover_core.work_identity import current_work
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -200,8 +206,14 @@ def clear_pilot_data(db: Connection) -> None:
     if db.dialect.name == "postgresql" and "store" in existing:
         db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": MEMORY_LOCK})
         db.execute(
-            text("DELETE FROM store WHERE prefix LIKE :customers OR prefix = :pending"),
-            {"customers": CUSTOMER_NAMESPACE + ".%", "pending": PENDING_NAMESPACE},
+            text("""DELETE FROM store WHERE prefix LIKE :customers OR prefix = :pending
+                 OR prefix LIKE :handlers OR prefix = :handler_pending"""),
+            {
+                "customers": CUSTOMER_NAMESPACE + ".%",
+                "pending": PENDING_NAMESPACE,
+                "handlers": HANDLER_NAMESPACE + ".%",
+                "handler_pending": HANDLER_PENDING_NAMESPACE,
+            },
         )
 
 

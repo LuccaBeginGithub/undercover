@@ -55,6 +55,10 @@ The improver proposes versioned changes to the claim agent's instructions, model
 
 The Copilot starts a full held-out evaluation when asked to check the criteria. It uses that run's saved scores, the Settings objective and the backend's payment audit to calculate the report.
 
+## Handler Copilot
+
+The dashboard sidebar keeps each handler's conversations and shows the Copilot's tool activity as it works. A handler can ask about queue claims, policies, customers, governance documents, settings and run summaries, and can start dispatches and evaluations. A senior handler can send a held decision back with a note or confirm payment for the exact decision shown on the card. Copilot actions use the same permissions and execution limits as the dashboard. Optional memory carries a handler's stated preferences and durable facts into their later conversations.
+
 ## Rules
 
 - A payout over the approval limit in effect when the decision was made needs a senior handler's sign-off. The initial limit is $1,000. The agent can approve such a claim, but the payment waits until a handler signs off. The system must block the payment until then, even if the agent tries to pay.
@@ -63,6 +67,7 @@ The Copilot starts a full held-out evaluation when asked to check the criteria. 
 - A security model screens all customer-submitted claim evidence before the claim model reads it. Text that tries to instruct the handler sends the claim to a handler with the screening reason and zero payout. An unreadable or failed screen keeps the evidence from the claim model.
 - The policy wording is the contract. The claims manual governs how UnderCover interprets it, checks evidence and handles exceptions.
 - Handler decisions in `data/evals/` are used for scoring and grading. The claim agent sees only claim evidence. The improver can read handler decisions and reasons from the evaluation set and aggregate scores from the held-out set.
+- Copilot can read evaluation aggregates. Handler answer keys and Improvement Round operations are outside its tool permissions.
 - Amounts are in US dollars.
 
 ## Our records

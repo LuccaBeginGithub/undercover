@@ -10,7 +10,10 @@ MAX_NOTE = 1000
 CLAIM_ID = re.compile(r"\bCLM-\d+\b", re.I)
 POLITE = re.compile(r"^(?:please\s+|(?:can|could|would|will) you\s+)+", re.I)
 RUN_QUEUE = re.compile(
-    r"^(?:start\s+(?:a\s+)?dispatch|dispatch\b|(?:work|process|run|clear)\s+(?:the\s+)?(?:claims\s+)?queue)",
+    r"^(?:(?:start|run|launch)\s+(?:a\s+)?dispatch\b|"
+    r"dispatch(?=\s*[.!?]*$|\s+(?:the\s+(?:claims|queue)|"
+    r"(?:claims|queue|with|using|at|and)\b|-?\d+\s+agents?\b))|"
+    r"(?:work|process|run|clear)\s+(?:the\s+)?(?:claims\s+)?queue\b)",
     re.I,
 )
 EVALUATE = re.compile(
@@ -31,7 +34,10 @@ REPORT = re.compile(
     r"(?:check|assess|verify|report on)\b).*\bsuccess criteria\b",
     re.I,
 )
-COUNT = re.compile(r"\b(-?\d+)\s+(?:claim\s+)?agents?\b", re.I)
+COUNT = re.compile(
+    r"(?<![\w.,+-])(-?\d+(?:[.,]\d+)?)\s+(?:claim\s+)?agents?\b",
+    re.I,
+)
 WAIT = re.compile(
     r"\b(?:and tell|when .*finish|and (?:report|summarize|show)|"
     r"what needs|how .*went|wait|results)\b",
@@ -113,9 +119,14 @@ def run_intent(request: str) -> Intent:
     ):
         return Intent(clarification="Choose a dispatch or an evaluation for this turn.")
     number = COUNT.search(request)
-    concurrency = int(number.group(1)) if number else None
-    if concurrency is not None and not 1 <= concurrency <= MAX_CONCURRENCY:
-        return Intent(clarification="Choose 1 to 25 claim agents.")
+    concurrency = None
+    if number:
+        value = number.group(1).lstrip("0") or "0"
+        if len(value) > len(str(MAX_CONCURRENCY)) or not value.isdecimal():
+            return Intent(clarification="Choose 1 to 25 claim agents.")
+        concurrency = int(value)
+        if not 1 <= concurrency <= MAX_CONCURRENCY:
+            return Intent(clarification="Choose 1 to 25 claim agents.")
     return Intent(
         ActivityGrant(
             name="start_dispatch" if dispatch else "start_evaluation",

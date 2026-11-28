@@ -35,3 +35,10 @@
 - Keep the dashboard's Supabase client and the backend's token verification in their own modules. Derive the handler from the verified session.
 - Give the improver its own backend client and checkpoint thread. Keep the claim agent's interface limited to its runtime instructions and claim evidence.
 - Define the initial recipe and business settings as data. Keep authorization, budgets, version selection and verdicts in application code.
+
+## Copilot code
+
+- Pass the handler session through the graph runtime context and tool runtime. Persist conversation content, activity and confirmation state in the owning handler's records.
+- Bind mutations to the handler's explicit request before reading tool data. Keep action receipts and claim revision checks in the backend transaction. Use aggregate evaluation reads and calculate pilot report values in code.
+- Queue only eligible completed messages and replies for bounded handler memory extraction. Scope retrieval and writes by the verified handler ID.
+- Render Markdown with workspace links and escaped content. Show confirmation fields and pilot report figures from structured records.

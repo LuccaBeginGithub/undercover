@@ -28,5 +28,8 @@ services:
   agent:
     environment: *local-database
 
+  copilot:
+    environment: *local-database
+
 volumes:
   claims-postgres:

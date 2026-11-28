@@ -1,6 +1,6 @@
 # UnderCover development status
 
-The backend stores claims, settlement records, execution ownership, run membership and work metrics in SQLAlchemy Core. The private agent service runs a dispatcher and a checkpointed claim graph. Start one backend and one agent process for local development.
+The backend stores claims, settlement records, execution ownership, run membership, work metrics and handler conversations in SQLAlchemy Core. The private agent service runs a dispatcher and a checkpointed claim graph. A separate Copilot service runs the handler's conversation graph.
 
 ## Run locally
 
@@ -24,11 +24,11 @@ New claim attempts screen all customer-submitted evidence before claim reasoning
 
 The explanation judge defaults to `qwen/qwen3.7-plus` and can be set separately with `UNDERCOVER_JUDGE_MODEL`. Use [the regrading procedure](PROCESS.md#live-improvement-checks) to apply a replacement to saved evaluations.
 
-Use a PostgreSQL or Supabase pooler URI in `DATABASE_URL` for the `undercover` schema. With `DATABASE_URL` unset, the stack uses `undercover.sqlite3`. Set the same `UNDERCOVER_DB` on the backend and worker to use another SQLite file. The agent service defaults to `http://127.0.0.1:8002` and can be configured through `UNDERCOVER_AGENT`.
+Use a PostgreSQL or Supabase pooler URI in `DATABASE_URL` for the `undercover` schema. With `DATABASE_URL` unset, the stack uses `undercover.sqlite3`. Set the same `UNDERCOVER_DB` on the backend, agent and Copilot to use another SQLite file. The agent service defaults to `http://127.0.0.1:8002` and can be configured through `UNDERCOVER_AGENT`. Copilot defaults to `http://127.0.0.1:8081` via `UNDERCOVER_COPILOT`. Use a shared `UNDERCOVER_COPILOT_KEY` on the backend and Copilot when using a private network. For a local loopback connection the key is optional.
 
 ## Run with Docker Compose
 
-Set the Supabase public build variables, `UNDERCOVER_API_KEY`, `OPENROUTER_API_KEY`, `UNDERCOVER_CONTEXT_KEY`, `UNDERCOVER_GATEWAY_KEY` and `UNDERCOVER_GATEWAY_CONTEXT_KEY` in `.env`. With an existing PostgreSQL or Supabase session-pooler `DATABASE_URL`, start the backend, built dashboard, agent, gateway and context service.
+Set the Supabase public build variables, `UNDERCOVER_API_KEY`, `OPENROUTER_API_KEY`, `UNDERCOVER_CONTEXT_KEY`, `UNDERCOVER_GATEWAY_KEY`, `UNDERCOVER_GATEWAY_CONTEXT_KEY` and a distinct random `UNDERCOVER_COPILOT_KEY` in `.env`. With an existing PostgreSQL or Supabase session-pooler `DATABASE_URL`, start the backend, built dashboard, agent, Copilot, gateway and context service.
 
 ```sh
 docker compose up --build -d --wait
@@ -72,6 +72,14 @@ Use `uv run -m agent CLM-1001` to start or resume one named claim with the servi
 
 Choose the evaluation set or held-out set, the full set or its five tiny claims, then choose concurrency. Open a completed evaluation to see handler and agent outcomes, payouts, misses, reasons, cost and time. Evaluation copies have their own IDs. An approval that needs sign-off is scored on the amount the agent approved.
 
+## Handler Copilot
+
+Open the sidebar on any signed-in page. Use the conversation list to reopen a chat or start a new one. The browser remembers whether the sidebar is collapsed. Enter sends a message and Shift+Enter starts a new line. Expand a tool card to see the input, result, refusal or source.
+
+Ask what needs a handler, start a dispatch or evaluation, or request the pilot success report. Copilot uses Settings concurrency unless the handler specifies 1–25. The persisted run link is available if Copilot reaches its 15-minute wait limit. A working turn stops after 20 minutes. A pending payment confirmation remains available after reload or restart. Dana can confirm or cancel the displayed payment, or send a held decision back with a note.
+
+Set `UNDERCOVER_COPILOT_MEMORY_ENABLED=1` with PostgreSQL to enable background extraction of explicit handler preferences and facts from eligible completed conversations. Notes can appear in a new conversation once extracted. Copilot uses the direct context layer for local development and the context-only gateway credential in Compose.
+
 ## Agent Improvement
 
 Use **Agent Improvement** to see the active claim agent version, configured model and reasoning effort. Dana can start or stop a round and review proposals from the same page. The overview refreshes while a round is open. Use **Refresh** to check for work started in another session.
@@ -88,7 +96,7 @@ In a read-only Supabase sample with warm connections, the overview took 0.59 sec
 
 ## Reseed and verify
 
-`npm run seed` restores the 26 waiting queue claims, including CLM-1901, and clears reviews, payments, activity, runs, scores, improvement rounds and checkpoints, and restores version 1 of the configuration and recipe for the selected database. Evaluations use fresh copies each time. Stop development services before reseeding.
+`npm run seed` restores the 26 waiting queue claims, including CLM-1901, and restores version 1 of the configuration and recipe for the selected database. It clears reviews, payments, activity, runs, scores, improvement rounds, Copilot conversations and action receipts, checkpoints and product memory. Evaluations use fresh copies each time. Stop development services before reseeding.
 
 `npm run check` runs the Python, TypeScript and Playwright checks. Automated checks use isolated SQLite files and scripted models. The test agent listens on port 8003.
 
@@ -241,3 +249,15 @@ The private Copilot worker verifies the handler session, runs a checkpointed mod
 Copilot starts and follows the exact Runtime run requested by the handler. It saves sign-off confirmations with the held decision revision and checks that revision again before paying. Send-back uses the same settlement rules as the claim page.
 
 The success criteria report uses the full held-out run, the Settings accuracy objective and an audit of signed queue payments. It reports the payment audit even when the evaluation cannot supply scores.
+
+A Playwright run with scripted services verified live lookup cards, Markdown and claim links, send-back, refusal, confirmation after reload and collapse persistence. Browser checks covered the desktop light and narrow dark layouts. Unit tests cover durable memory extraction, handler and customer namespace isolation, and filtering of sensitive fields.
+
+The live handover used the built dashboard, a dedicated SQLite database seeded once, hosted Supabase test accounts and `deepseek/deepseek-v4.1-flash-1017` with direct context and memory off. Playwright accepted the environment's TLS certificate for this browser run. The backend verified the Supabase sessions. Dana dispatched all 26 claims at a concurrency of 10. Three payouts were held. In the same conversation she asked about CLM-1003, sent it back with a note and confirmed CLM-1008's $2,240.00 simulated payment. The backend recorded one payment. The conversation reopened with all five turns after restarting the services. Marcus's sign-off request was refused before a card appeared.
+
+The full held-out report matched the saved Scoreboard and payment audit. Straight-through was 80% against 70%, accuracy was 96% against the configured 60%, and the one queue payment above $1,000 had its matching sign-off. Reported costs were $0.069651 for the dispatch, $0.060363 for the evaluation claim model, $0.000603 for Qwen judging and $0.000629 for Copilot's handover turns. Some provider replies lacked cost metadata.
+
+The PostgreSQL Compose stack reached healthy on all six long-running services. In the gateway run, Dana's answer-format preference appeared in her new conversation after restarting Copilot. Marcus received no matching notes and could not open Dana's conversation. The glossary card showed the gateway tool name, source file and owner. Copilot received the context-only gateway credential. The four Compose turns reported $0.000290 in model cost. The background memory extraction cost was unmeasured.
+
+A separate Compose run used local Auth and an empty provider key. A worker saved the held-payment confirmation in PostgreSQL. After restarting Copilot, Dana opened the same confirmation, approved it and saw exactly one $1,420.00 simulated payment with zero model calls. A repeated confirmation got 409. Reseeding cleared conversations, action receipts, checkpoints and handler memory. Both test projects used disposable PostgreSQL volumes.
+
+`npm run build` passed. `npm run check` ran from a copy without `.env` using local Auth and scripted models. It passed 168 Python tests, 18 dashboard tests, five isolated service imports and 11 Playwright tests. Python coverage was 92.07% and dashboard statement coverage was 83.19%. The 11 optional Runtime PostgreSQL cases were skipped in this check. The separate Compose runs verified Copilot persistence and recovery on PostgreSQL.

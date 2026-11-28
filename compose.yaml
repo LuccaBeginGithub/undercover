@@ -29,6 +29,8 @@ services:
     environment:
       <<: [*database, *agent-key, *model]
       UNDERCOVER_AGENT: http://agent:8002
+      UNDERCOVER_COPILOT: http://copilot:8081
+      UNDERCOVER_COPILOT_KEY: ${UNDERCOVER_COPILOT_KEY:?Set the Copilot transport credential}
       UNDERCOVER_SKIP_STARTUP_SETUP: "1"
       VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:-}
       UNDERCOVER_JUDGE_MODEL: ${UNDERCOVER_JUDGE_MODEL:-}
@@ -63,6 +65,28 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD", ".venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/ping', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+
+  copilot:
+    build:
+      context: .
+      target: copilot
+    environment:
+      <<: [*database, *model]
+      UNDERCOVER_API_URL: http://backend:8000
+      UNDERCOVER_COPILOT_KEY: ${UNDERCOVER_COPILOT_KEY:?Set the Copilot transport credential}
+      UNDERCOVER_GATEWAY_URL: http://gateway:8007/mcp
+      UNDERCOVER_GATEWAY_CONTEXT_KEY: ${UNDERCOVER_GATEWAY_CONTEXT_KEY:?Set the gateway context-only credential}
+      UNDERCOVER_COPILOT_MEMORY_ENABLED: ${UNDERCOVER_COPILOT_MEMORY_ENABLED:-0}
+    depends_on:
+      backend:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", ".venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=3)"]
       interval: 5s
       timeout: 4s
       retries: 10

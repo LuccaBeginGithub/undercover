@@ -1,13 +1,13 @@
 # Process
 
-`uv sync` and `npm install` at the repo root install everything, including a git pre-commit hook. `npm run dev` starts the backend, agent service, context service and dashboard. `npm run seed` reseeds the selected database. See [STATUS.md](STATUS.md) for the run commands.
+`uv sync` and `npm install` at the repo root install everything, including a git pre-commit hook. `npm run dev` starts the backend, agent service, context service, Copilot and dashboard. `npm run seed` reseeds the selected database. See [STATUS.md](STATUS.md) for the run commands.
 
 `npm run check` runs every check:
 
 - Python: ruff (lint and format), pyright, and pytest with 80% coverage
 - TypeScript: ESLint, Prettier, tsc, and vitest with 80% coverage
-- Service packaging: isolated imports of the backend, agent, context and gateway using their deployment dependency groups
-- Playwright end-to-end tests with a scripted model, local Auth and judge, MCP context and gateway, and isolated SQLite
+- Service packaging: isolated imports of the backend, agent, Copilot, context and gateway using their deployment dependency groups
+- Playwright end-to-end tests with scripted claim and Copilot workers, local Auth and judge, MCP context and gateway, and isolated SQLite
 
 The pre-commit hook runs the format, lint, type and unit test checks on every commit.
 
@@ -65,3 +65,7 @@ Seed a dedicated verification database once. Use the direct context route with m
 Seed a dedicated verification database once and use the direct context route with memory disabled. Sign in as Dana through Playwright. Start a 25-agent dispatch, confirm a competing start gets 409, send one held decision back with a note and check the prior and revised decisions. Sign off a second held claim and run the evaluation set's five tiny claims. Record outcomes and costs in `docs/STATUS.md`.
 
 Run `uv run pytest --no-cov -q backend/tests/test_runtime.py` with `UNDERCOVER_RUNTIME_TEST_DATABASE_URL` set to a disposable PostgreSQL server and a role that can create test databases. Without that setting the PostgreSQL cases are skipped and the SQLite cases run. In a disposable Compose project, scale the agent to two replicas, stop the worker running a saved review and verify that the next dispatch after expiry resumes its checkpoint and records one decision and payment.
+
+## Live Copilot checks
+
+Seed a dedicated database once. Use direct context with memory off. As Dana, dispatch with 10 agents, ask about a held decision, send that decision back with a note, confirm a different held payment, and request the pilot report in the same conversation. Compare the report with the Scoreboard and claim records. Restart the services, verify the conversation, and check that Marcus is refused sign-off. Use the disposable PostgreSQL Compose stack to verify gateway provenance, handler memory isolation and reset. Record the models, available costs and results in [STATUS.md](STATUS.md#copilot-verification).
