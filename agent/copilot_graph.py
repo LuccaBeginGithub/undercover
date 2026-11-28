@@ -1,7 +1,9 @@
 """A checkpointed model and tool loop for one Copilot turn."""
 
 from decimal import Decimal
-from typing import Annotated, TypedDict
+from functools import cache
+from typing import Annotated, NotRequired, TypedDict
+from uuid import uuid4
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
@@ -10,11 +12,13 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode
 from langgraph.runtime import Runtime
+from langgraph.types import Command, interrupt
 from langsmith import tracing_context
 
-from agent import copilot_tools, main
+from agent import copilot_tools, copilot_wait, main
 from agent.copilot_client import TurnContext
 from agent.usage import reported_usage
+from undercover_core.copilot import COPILOT_ACTIONS
 from undercover_core.model_choice import DEFAULT_MODEL
 
 MAX_CALLS = 25
@@ -34,6 +38,10 @@ class State(TypedDict):
     messages: Annotated[list[AnyMessage], add_messages]
     calls: int
     cost: str
+    grant: dict | None
+    clarification: str | None
+    action: dict
+    approved: NotRequired[bool]
 
 
 def model(name: str):
@@ -45,9 +53,81 @@ def after_model(state: State) -> str:
     return "tools" if isinstance(message, AIMessage) and message.tool_calls else END
 
 
+def begin(state: State) -> dict:
+    if clarification := state["clarification"]:
+        return answer(clarification)
+    if grant := state["grant"]:
+        return {
+            "messages": [
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {"name": grant["name"], "args": {}, "id": str(uuid4())}
+                    ],
+                )
+            ]
+        }
+    return {}
+
+
+def after_begin(state: State) -> str:
+    if state["clarification"]:
+        return END
+    return "tools" if state["grant"] else "model"
+
+
+def after_tools(state: State) -> str:
+    if result := state.get("action"):
+        return "approval" if result.get("confirmation") else "followup"
+    return "model"
+
+
+def approval(state: State) -> dict:
+    return {"approved": interrupt(state["action"]["confirmation"]) is True}
+
+
+def settle(state: State, runtime: Runtime[TurnContext]) -> dict:
+    if not state.get("approved"):
+        return answer("I did not sign off the payment. What would you like to do next?")
+    turn = runtime.context
+    card = state["action"]["confirmation"]
+    result = turn.card(
+        "action",
+        "sign_off_claim",
+        {"claim_id": card["claim_id"]},
+        lambda: turn.callback("action", {"name": "sign_off_claim"}, "POST"),
+    )
+    return answer(action_reply(turn, result, {}))
+
+
+def answer(text: str) -> dict:
+    return {"messages": [AIMessage(content=text)]}
+
+
+def action_reply(turn: TurnContext, result: dict, grant: dict) -> str:
+    if error := (result.get("refused") or result.get("failed")):
+        return error
+    if payment := result.get("payment"):
+        return (
+            f"Signed off {result['claim_id']} and recorded a "
+            f"${payment['amount']:,.2f} simulated payment."
+        )
+    if claim_id := result.get("claim_id"):
+        return f"Sent back {claim_id} for review with your note: “{result['note']}”"
+    return copilot_wait.follow(turn, result, grant)
+
+
+def followup(state: State, runtime: Runtime[TurnContext]) -> dict:
+    return answer(action_reply(runtime.context, state["action"], state["grant"] or {}))
+
+
 def graph(saver: BaseCheckpointSaver, name: str):
     tools = copilot_tools.tools()
-    selected = model(name).bind_tools(tools, parallel_tool_calls=False)
+
+    @cache
+    def selected():
+        reads = [tool for tool in tools if tool.name not in COPILOT_ACTIONS]
+        return model(name).bind_tools(reads, parallel_tool_calls=False)
 
     def ask(state: State, runtime: Runtime[TurnContext]) -> dict:
         calls = state["calls"]
@@ -61,7 +141,7 @@ def graph(saver: BaseCheckpointSaver, name: str):
             }
         handler = runtime.context.handler
         prompt = SystemMessage(content=f"{INSTRUCTIONS}\nHandler: {handler['name']}.")
-        reply = selected.invoke([prompt, *state["messages"]])
+        reply = selected().invoke([prompt, *state["messages"]])
         cost = Decimal(state["cost"])
         if isinstance(reply, AIMessage):
             cost += Decimal(reported_usage(reply)["cost"] or "0")
@@ -69,11 +149,21 @@ def graph(saver: BaseCheckpointSaver, name: str):
         return {"messages": [reply], "calls": calls + 1, "cost": str(cost)}
 
     builder = StateGraph(State, context_schema=TurnContext)
+    builder.add_node("begin", begin)
     builder.add_node("model", ask)
+    builder.add_node("approval", approval)
+    builder.add_node("settle", settle)
+    builder.add_node("followup", followup)
     builder.add_node("tools", ToolNode(tools, handle_tool_errors=True))
-    builder.add_edge(START, "model")
+    builder.add_edge(START, "begin")
+    builder.add_conditional_edges("begin", after_begin, ["tools", "model", END])
     builder.add_conditional_edges("model", after_model, ["tools", END])
-    builder.add_edge("tools", "model")
+    builder.add_conditional_edges(
+        "tools", after_tools, ["model", "approval", "followup"]
+    )
+    builder.add_edge("approval", "settle")
+    builder.add_edge("settle", END)
+    builder.add_edge("followup", END)
     return builder.compile(checkpointer=saver)
 
 
@@ -96,16 +186,32 @@ def initial(record: dict) -> State:
             ]
         )
     messages.append(HumanMessage(content=record["message"]))
-    return {"messages": messages, "calls": 0, "cost": "0"}
+    return {
+        "messages": messages,
+        "calls": 0,
+        "cost": "0",
+        "grant": record["grant"],
+        "clarification": record["clarification"],
+        "action": {},
+    }
 
 
 def execute(turn: TurnContext, record: dict, saver: BaseCheckpointSaver) -> None:
     with tracing_context(enabled=False):
-        result = graph(saver, record["model"]).invoke(
-            initial(record), config_for(turn), context=turn, durability="sync"
+        compiled = graph(saver, record["model"])
+        invocation = (
+            Command(resume=record["consent"] == "approved")
+            if turn.work.operation == "confirm"
+            else initial(record)
         )
-    answer = (
+        result = compiled.invoke(
+            invocation, config_for(turn), context=turn, durability="sync"
+        )
+    if result.get("__interrupt__"):
+        turn.callback("pause", {})
+        return
+    text = (
         result["messages"][-1].text
         or "I could not form an answer. Try another message."
     )
-    turn.callback("finish", {"answer": answer[:24000], "error": None, "report": None})
+    turn.callback("finish", {"answer": text[:24000], "error": None, "report": None})

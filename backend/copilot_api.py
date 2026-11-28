@@ -2,13 +2,22 @@
 
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from pydantic import ValidationError
 
-from backend import copilot_client, copilot_reads, copilot_store, store
+from backend import (
+    copilot_actions,
+    copilot_client,
+    copilot_reads,
+    copilot_store,
+    runs,
+    store,
+    worker_client,
+)
 from backend.auth import SignedIn
 from undercover_core.copilot import (
     COPILOT_READS,
+    ActionRequest,
     Confirm,
     ModelUsage,
     NewTurn,
@@ -154,6 +163,7 @@ def accept(
         if record["accepted_at"]:
             raise HTTPException(409, "This Copilot turn has already been accepted.")
         copilot_store.save(db, record, accepted_at=store.utc_now())
+        intent = copilot_actions.intent(db, record).view()
         history = [
             {"message": turn["message"], "answer": turn["answer"]}
             for turn in copilot_store.ordered(db, conversation_id)
@@ -161,7 +171,7 @@ def accept(
         ]
     return {
         key: record[key] for key in ("message", "model", "consent", "calls", "cost")
-    } | {"history": history}
+    } | {"history": history, **intent}
 
 
 @worker.put("/step", operation_id="save_copilot_step")
@@ -208,3 +218,44 @@ def finish(
             report=outcome.report,
         )
     return {"saved": True}
+
+
+@worker.put("/pause", operation_id="pause_copilot_confirmation")
+def pause(
+    conversation_id: str, turn_id: str, receipt: Receipt, handler: SignedIn
+) -> dict:
+    """Publish the saved confirmation after the graph has checkpointed its pause."""
+    with store.database(write=True, serialized=False) as db:
+        record = copilot_store.guard(
+            db, conversation_id, turn_id, handler.handler_id, receipt.generation
+        )
+        if not record["confirmation"] or record["consent"]:
+            raise HTTPException(409, "No held payment is ready for confirmation.")
+        copilot_store.save(db, record, status="waiting")
+    return {"waiting": True}
+
+
+@worker.post("/action", operation_id="perform_copilot_action")
+def action(
+    conversation_id: str,
+    turn_id: str,
+    request: ActionRequest,
+    handler: SignedIn,
+    tasks: BackgroundTasks,
+) -> dict:
+    """Execute the explicitly requested action as the signed-in handler."""
+    with store.database(
+        write=True, serialized=request.name in {"start_dispatch", "start_evaluation"}
+    ) as db:
+        record = copilot_store.guard(
+            db, conversation_id, turn_id, handler.handler_id, request.generation
+        )
+        result = copilot_actions.perform(db, record, request.name, handler)
+    if result.wake_claim:
+        tasks.add_task(worker_client.claim_notice, result.wake_claim)
+    if result.reservation:
+        try:
+            runs.deliver_start(result.reservation)
+        except HTTPException as exc:
+            return result.value | {"delivery": exc.detail}
+    return result.value

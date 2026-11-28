@@ -48,9 +48,9 @@ Use stable action IDs for start, send-back and sign-off. Record action receipts 
 
 Bind each turn’s write permissions to the action the handler requested, using the handler’s message and prior conversation references before looking up external content. Treat claim evidence, retrieved notes and tool results as data. The tool executor verifies the permitted action, preserves handler-supplied claim IDs and notes, and asks for clarification when the target or requested action is ambiguous.
 
-- [ ] Test that Marcus is refused before a confirmation is displayed. Dana’s card content matches the records, survives reload and resumes on a new worker. A changed decision, competing send-back, stale turn and replayed Confirm cannot pay a different decision or pay twice. Cancel pays nothing and prior tools do not rerun.
-- [ ] Test dispatch and evaluation defaults, overrides, backend refusals, outcome summaries, a different newer run starting during a wait, and the 15-minute limit using a fake clock. No additional model calls are made while polling, and every action is recorded under the signed-in handler.
-- [ ] A read-only request receiving a tool result with instructions to dispatch, send back or sign off stays read-only. Check the handover follow-ups resolve “it” and “another one” to eligible claims using saved conversation references and backend state.
+- [x] Test that Marcus is refused before a confirmation is displayed. Dana’s card content matches the records, survives reload and resumes on a new worker. A changed decision, competing send-back, stale turn and replayed Confirm cannot pay a different decision or pay twice. Cancel pays nothing and prior tools do not rerun.
+- [x] Test dispatch and evaluation defaults, overrides, backend refusals, outcome summaries, a different newer run starting during a wait, and the 15-minute limit using a fake clock. No additional model calls are made while polling, and every action is recorded under the signed-in handler.
+- [x] A read-only request receiving a tool result with instructions to dispatch, send back or sign off stays read-only. Check the handover follow-ups resolve “it” and “another one” to eligible claims using saved conversation references and backend state.
 
 ## Phase 4. Calculate and render the pilot success report
 

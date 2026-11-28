@@ -198,34 +198,44 @@ def details(db: Connection, run: dict) -> dict:
     }
 
 
-def start(spec: RunStart, handler_id: str) -> dict:
+def reserve_start(db: Connection, spec: RunStart, handler_id: str) -> dict:
     run_id = str(uuid4())
     name = select_model()
     effort = "low" if name == DEFAULT_MODEL else "default"
-    with store.database(write=True) as db:
-        runtime_schedule.reached_gate(db)
-        create(
-            db,
-            RegisterRun(
-                **spec.model_dump(),
-                run_id=run_id,
-                model=name,
-                reasoning_effort=effort,
-                skip_claims=[],
-                version=None,
-                round_id=None,
-            ),
-        )
-        task_id = runtime_schedule.reserve(
-            db,
-            run_id,
-            "dispatch" if spec.dataset == "queue" else "evaluation",
-            "work_run",
-            handler_id,
-        )
-    return runtime_schedule.deliver(
-        {"operation": "work_run", "run_id": run_id}, run_id, task_id
+    runtime_schedule.reached_gate(db)
+    create(
+        db,
+        RegisterRun(
+            **spec.model_dump(),
+            run_id=run_id,
+            model=name,
+            reasoning_effort=effort,
+            skip_claims=[],
+            version=None,
+            round_id=None,
+        ),
     )
+    task_id = runtime_schedule.reserve(
+        db,
+        run_id,
+        "dispatch" if spec.dataset == "queue" else "evaluation",
+        "work_run",
+        handler_id,
+    )
+    return {"id": run_id, "execution_id": task_id}
+
+
+def deliver_start(reservation: dict) -> dict:
+    run_id = reservation["id"]
+    return runtime_schedule.deliver(
+        {"operation": "work_run", "run_id": run_id}, run_id, reservation["execution_id"]
+    )
+
+
+def start(spec: RunStart, handler_id: str) -> dict:
+    with store.database(write=True) as db:
+        reservation = reserve_start(db, spec, handler_id)
+    return deliver_start(reservation)
 
 
 @router.post("/dispatches", operation_id="start_dispatch", status_code=202)

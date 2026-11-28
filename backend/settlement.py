@@ -302,21 +302,25 @@ def hold_gateway_payment(claim_id: str) -> dict:
 
 def save_signoff(claim_id: str, handler_id: str) -> dict:
     with store.database(write=True, claim_id=claim_id) as db:
-        row = store.detail_row(db, claim_id)
-        if row["evaluation_copy"]:
-            raise HTTPException(409, "Evaluation claims cannot be signed off.")
-        if row["status"] != "waiting_for_sign_off":
-            raise HTTPException(409, "This claim is not waiting for sign-off.")
-        if handler_id not in {
-            h["handler_id"]
-            for h in json.loads(row["handlers"])
-            if h["can_approve_over_limit"]
-        }:
-            raise HTTPException(422, "Choose an eligible claims handler.")
-        signed_off_at = store.utc_now()
-        claim_work.freeze_held(db, claim_id, row["decision_cents"])
-        write_signoff(db, claim_id, handler_id, signed_off_at)
-        return pay(db, claim_id, row["decision_cents"])
+        return settle_signoff(db, claim_id, handler_id)
+
+
+def settle_signoff(db: Connection, claim_id: str, handler_id: str) -> dict:
+    row = store.detail_row(db, claim_id)
+    if row["evaluation_copy"]:
+        raise HTTPException(409, "Evaluation claims cannot be signed off.")
+    if row["status"] != "waiting_for_sign_off":
+        raise HTTPException(409, "This claim is not waiting for sign-off.")
+    if handler_id not in {
+        h["handler_id"]
+        for h in json.loads(row["handlers"])
+        if h["can_approve_over_limit"]
+    }:
+        raise HTTPException(422, "Choose an eligible claims handler.")
+    signed_off_at = store.utc_now()
+    claim_work.freeze_held(db, claim_id, row["decision_cents"])
+    write_signoff(db, claim_id, handler_id, signed_off_at)
+    return pay(db, claim_id, row["decision_cents"])
 
 
 def write_signoff(db: Connection, claim_id: str, handler_id: str, signed_off_at: str):
@@ -364,39 +368,45 @@ def sign_off(claim_id: str, handler: Senior, tasks: BackgroundTasks) -> dict:
 
 def return_decision(claim_id: str, note: str, handler: Handler) -> dict:
     with store.database(write=True, claim_id=claim_id) as db:
-        row = store.detail_row(db, claim_id)
-        if row["evaluation_copy"]:
-            raise HTTPException(409, "Evaluation claims cannot be sent back.")
-        if row["status"] != "waiting_for_sign_off":
-            raise HTTPException(409, "This claim is not waiting for sign-off.")
-        decision = store.decision_detail(row)
-        if decision is None:
-            raise HTTPException(409, "This claim has no saved approval to review.")
-        db.execute(
-            schema.returned_decisions.insert().values(
-                claim_id=claim_id,
-                handler_id=handler.handler_id,
-                handler_name=handler.name,
-                note=note,
-                returned_at=store.utc_now(),
-                decision=json.dumps(
-                    decision | {"approval_limit_cents": row["approval_limit_cents"]}
-                ),
-            )
+        return archive_decision(db, claim_id, note, handler)
+
+
+def archive_decision(
+    db: Connection, claim_id: str, note: str, handler: Handler
+) -> dict:
+    row = store.detail_row(db, claim_id)
+    if row["evaluation_copy"]:
+        raise HTTPException(409, "Evaluation claims cannot be sent back.")
+    if row["status"] != "waiting_for_sign_off":
+        raise HTTPException(409, "This claim is not waiting for sign-off.")
+    decision = store.decision_detail(row)
+    if decision is None:
+        raise HTTPException(409, "This claim has no saved approval to review.")
+    db.execute(
+        schema.returned_decisions.insert().values(
+            claim_id=claim_id,
+            handler_id=handler.handler_id,
+            handler_name=handler.name,
+            note=note,
+            returned_at=store.utc_now(),
+            decision=json.dumps(
+                decision | {"approval_limit_cents": row["approval_limit_cents"]}
+            ),
         )
-        claim_work.freeze_held(db, claim_id, row["decision_cents"])
-        for table in (
-            schema.decision_references,
-            schema.decisions,
-            schema.payout_calculations,
-            schema.review_failures,
-        ):
-            db.execute(table.delete().where(table.c.claim_id == claim_id))
-        set_status(db, claim_id, "sent_back")
-        store.event(db, claim_id, f"Sent back by {handler.name}. {note}")
-        return store.detail(db, claim_id) | {
-            "returned_decisions": claim_work.history(db, claim_id)
-        }
+    )
+    claim_work.freeze_held(db, claim_id, row["decision_cents"])
+    for table in (
+        schema.decision_references,
+        schema.decisions,
+        schema.payout_calculations,
+        schema.review_failures,
+    ):
+        db.execute(table.delete().where(table.c.claim_id == claim_id))
+    set_status(db, claim_id, "sent_back")
+    store.event(db, claim_id, f"Sent back by {handler.name}. {note}")
+    return store.detail(db, claim_id) | {
+        "returned_decisions": claim_work.history(db, claim_id)
+    }
 
 
 @router.post("/send-back", operation_id="send_back_claim")

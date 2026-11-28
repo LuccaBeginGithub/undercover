@@ -227,7 +227,11 @@ def view_turn(record: dict, cards: list[dict]) -> dict:
     }
     public["confirmation"] = None
     if record["status"] == "waiting":
-        public["confirmation"] = read_json(record["confirmation"])
+        public["confirmation"] = {
+            key: value
+            for key, value in (read_json(record["confirmation"]) or {}).items()
+            if key != "revision"
+        }
     return public | {
         "steps": cards,
         "report": read_json(record["report"]),

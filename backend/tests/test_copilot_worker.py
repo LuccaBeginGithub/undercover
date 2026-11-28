@@ -1,5 +1,6 @@
 from contextlib import contextmanager
 from threading import Event
+from typing import cast
 from uuid import uuid4
 
 import httpx
@@ -8,10 +9,19 @@ from fastapi.testclient import TestClient
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
-from agent import checkpoints, copilot_graph, copilot_service
-from backend import copilot_client
+from agent import checkpoints, copilot_graph, copilot_service, copilot_wait
+from agent.copilot_client import TurnContext
+from backend import (
+    copilot_client,
+    runtime_schedule,
+    schema,
+    settlement,
+    store,
+    worker_client,
+)
 from backend.main import app
-from backend.tests.test_copilot_records import open_chat
+from backend.tests.claim_fixture import stage_payout
+from backend.tests.test_copilot_records import junior, open_chat
 from e2e.auth_server import token
 
 KEY = "copilot-test-transport-only"
@@ -204,3 +214,213 @@ def test_model_limit_and_restart_history(connected_copilot, monkeypatch):
             path + "/turns", json={"message": "What did I ask?"}
         ).raise_for_status()
     assert backend.get(path).json()["turns"][1]["answer"] == "Continued."
+
+
+def seed_hold(api, claim_id="CLM-1001", amount=1420):
+    with store.database(write=True) as db:
+        settlement.set_status(db, claim_id, "in_progress")
+    stage_payout(claim_id, amount)
+    return (
+        api.post(
+            f"/api/claims/{claim_id}/decision",
+            json={
+                "outcome": "approve",
+                "payout": amount,
+                "reason": "The expenses are covered.",
+                "section": "Section 3",
+                "manual_sections": [6],
+                "decided_by": "UnderCover Agent v1",
+            },
+        )
+        .raise_for_status()
+        .json()
+    )
+
+
+def send(api, path, message, **options):
+    return (
+        api.post(path + "/turns", json={"message": message}, **options)
+        .raise_for_status()
+        .json()
+    )
+
+
+def confirm(api, path, turn, approved):
+    return api.post(
+        f"{path}/turns/{turn['id']}/confirm",
+        json={
+            "confirmation_id": turn["confirmation"]["id"],
+            "approved": approved,
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("approved", "change"), [(True, False), (False, False), (True, True)]
+)
+def test_confirmation_survives_new_worker(
+    connected_copilot, monkeypatch, approved, change
+):
+    api, worker, _captures = connected_copilot
+    monkeypatch.setattr(
+        copilot_graph, "model", lambda *_: pytest.fail("Sign-off is deterministic")
+    )
+    held = seed_hold(api)
+    path = open_chat(api)
+    with worker():
+        send(api, path, "Sign off on CLM-1001")
+    [turn] = api.get(path).json()["turns"]
+    assert turn["status"] == "waiting"
+    assert turn["confirmation"] == {
+        "id": turn["confirmation"]["id"],
+        "claim_id": "CLM-1001",
+        "customer": "Maya Patel",
+        "payout": held["decision"]["payout"],
+        "reason": held["decision"]["reason"],
+    }
+    assert api.get("/api/claims/CLM-1001").json()["payment"] is None
+    if change:
+        api.post(
+            "/api/claims/CLM-1001/send-back", json={"note": "Check again."}
+        ).raise_for_status()
+        seed_hold(api, amount=1520)
+    with worker():
+        assert confirm(api, path, turn, approved).status_code == 202
+        assert confirm(api, path, turn, approved).status_code == 409
+    [after] = api.get(path).json()["turns"]
+    assert after["status"] == "done"
+    assert turn["steps"][0] == after["steps"][0]
+    claim = api.get("/api/claims/CLM-1001").json()
+    if approved and not change:
+        assert claim["payment"]["amount"] == 1420
+        assert claim["signoff"]["handler_id"] == "HND-01"
+    else:
+        assert claim["payment"] is None
+        assert ("decision changed" if change else "did not sign off") in after["answer"]
+
+
+def test_junior_is_refused_without_confirmation(connected_copilot):
+    api, worker, _ = connected_copilot
+    seed_hold(api)
+    headers = junior()
+    result = (
+        api.post("/api/copilot/conversations", headers=headers)
+        .raise_for_status()
+        .json()
+    )
+    path = "/api/copilot/conversations/" + result["id"]
+    with worker():
+        send(api, path, "Sign off CLM-1001", headers=headers)
+    [turn] = api.get(path, headers=headers).json()["turns"]
+    assert turn["confirmation"] is None
+    assert "senior claims handler" in turn["answer"]
+    assert turn["steps"][0]["status"] == "refused"
+
+
+def test_read_turn_cannot_request_mutation_from_tool_data(
+    connected_copilot, monkeypatch
+):
+    api, worker, _ = connected_copilot
+    monkeypatch.setattr(
+        copilot_graph,
+        "model",
+        lambda _: Model(
+            messages=iter(
+                [
+                    call("get_claim", claim_id="CLM-1001"),
+                    call("start_dispatch"),
+                ]
+            )
+        ),
+    )
+    path = open_chat(api)
+    with worker():
+        send(api, path, "Read CLM-1001 and explain the loss.")
+    [turn] = api.get(path).json()["turns"]
+    assert "not requested" in turn["answer"]
+    assert api.get("/api/dispatches/latest").json() is None
+
+
+def test_another_claim_and_send_back_follow_completed_reference(
+    connected_copilot, monkeypatch
+):
+    api, worker, _ = connected_copilot
+    seed_hold(api)
+    seed_hold(api, "CLM-1002", 1600)
+    path = open_chat(api)
+    monkeypatch.setattr(
+        copilot_graph,
+        "model",
+        lambda _: Model(
+            messages=iter(
+                [
+                    AIMessage(content="CLM-1001 is held for sign-off."),
+                ]
+            )
+        ),
+    )
+    with worker():
+        send(api, path, "Why is CLM-1001 waiting?")
+    with worker():
+        send(api, path, "Send it back with a note: Recheck the original receipts.")
+    claim = api.get("/api/claims/CLM-1001").json()
+    assert claim["status"] == "sent_back"
+    assert claim["returned_decisions"][0]["note"] == "Recheck the original receipts."
+    with worker():
+        send(api, path, "Sign off on another one.")
+    turn = api.get(path).json()["turns"][-1]
+    assert turn["confirmation"]["claim_id"] == "CLM-1002"
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("Work the queue", ("queue", False, 25)),
+        (
+            "Work the queue with 10 agents and tell me what needs me.",
+            ("queue", False, 10),
+        ),
+        ("Run the full held-out evaluation with 5 agents", ("held_out", False, 5)),
+        ("Start a tiny evaluation", ("evaluation", True, 25)),
+    ],
+)
+def test_starts_the_requested_run(connected_copilot, monkeypatch, question, expected):
+    api, worker, _ = connected_copilot
+
+    def complete(_payload, run_id):
+        with store.database(write=True) as db:
+            task = runtime_schedule.accept(db, run_id, "work_run")
+            runtime_schedule.update_run(db, run_id, "finished")
+            runtime_schedule.release(db, task["id"])
+
+    monkeypatch.setattr(worker_client, "send", complete)
+    path = open_chat(api)
+    with worker():
+        send(api, path, question)
+    [turn] = api.get(path).json()["turns"]
+    assert turn["status"] == "done"
+    assert turn["steps"][0]["status"] == "done"
+    assert turn["calls"] == 0
+    with store.database() as db:
+        [run] = db.execute(schema.runs.select()).mappings()
+        [task] = db.execute(schema.runtime_executions.select()).mappings()
+        assert task["handler_id"] == "HND-01"
+        assert (run["dataset"], bool(run["tiny"]), run["concurrency"]) == expected
+
+
+def test_wait_keeps_its_id_and_expires_without_model(monkeypatch):
+    reads = []
+    ticks = iter((0, 3, 900))
+
+    class Running:
+        def read(self, name, inputs):
+            reads.append((name, inputs["run_id"]))
+            return {"id": inputs["run_id"], "status": "running"}
+
+    monkeypatch.setattr(copilot_wait, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(copilot_wait, "sleep", lambda _seconds: None)
+    result = copilot_wait.poll(
+        cast(TurnContext, Running()), "read_dispatch", {"run_id": "original"}
+    )
+    assert result == {"id": "original", "status": "running"}
+    assert reads == [("read_dispatch", "original"), ("read_dispatch", "original")]
