@@ -231,3 +231,7 @@ Playwright used the built dashboard, Dana's existing hosted Supabase Auth accoun
 In a disposable PostgreSQL Compose project with two worker replicas, one worker was killed after saving nine checkpoints. The test moved its receipt timestamp past the five-minute cutoff. The other worker resumed CLM-1001 on the same thread and recorded one decision and one $420.00 simulated payment. The original dispatch showed “The agent stopped answering.” The surviving worker returned `{"healthy":true}` to the invocation health check.
 
 `npm run check` passed from a copy without `.env`. It ran 136 Python tests, 13 dashboard tests, four isolated service imports and 10 Playwright tests. The separate Runtime integration suite passed 22 cases split between SQLite and PostgreSQL. Direct PostgreSQL and PgBouncer in transaction mode each saved and reloaded 20 checkpoints with the expected schema and zero prepared statements.
+
+### Copilot verification
+
+The backend stores per-handler conversations, serializes turn admission and expires abandoned working turns. Signed Copilot reads cover queue records and aggregate evaluation results.

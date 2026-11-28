@@ -12,6 +12,7 @@ from backend import (
     claim_work,
     configuration,
     configuration_api,
+    copilot_api,
     dashboard,
     metrics,
     payout_api,
@@ -66,6 +67,7 @@ async def worker_identity(request: Request, call_next):
 
 app.include_router(runtime_schedule.router)
 app.include_router(auth.router)
+app.include_router(copilot_api.router)
 app.include_router(agent_api.router)
 app.include_router(agent_api.tools)
 app.include_router(round_api.router)

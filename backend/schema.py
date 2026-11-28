@@ -262,3 +262,62 @@ improvement_rounds = Table(
     Column("id", Text, primary_key=True),
     Column("value", Text, nullable=False),
 )
+
+copilot_conversations = Table(
+    "copilot_conversations",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("handler_id", Text, nullable=False, index=True),
+    Column("title", Text),
+    Column("created_at", Text, nullable=False),
+    Column("updated_at", Text, nullable=False),
+)
+copilot_turns = Table(
+    "copilot_turns",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column(
+        "conversation_id",
+        Text,
+        ForeignKey("copilot_conversations.id"),
+        nullable=False,
+        index=True,
+    ),
+    Column("message", Text, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("generation", Text, nullable=False),
+    Column("created_at", Text, nullable=False),
+    Column("working_since", Text, nullable=False),
+    Column("accepted_at", Text),
+    Column("finished_at", Text),
+    Column("model", Text, nullable=False),
+    Column("calls", Integer, nullable=False, server_default="0"),
+    Column("cost", Text, nullable=False, server_default="0"),
+    Column("answer", Text),
+    Column("error", Text),
+    Column("confirmation", Text),
+    Column("consent", Text),
+    Column("report", Text),
+)
+copilot_steps = Table(
+    "copilot_steps",
+    metadata,
+    Column("turn_id", Text, ForeignKey("copilot_turns.id"), primary_key=True),
+    Column("id", Text, primary_key=True),
+    Column("kind", Text, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("main_input", Text, nullable=False),
+    Column("inputs", Text, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("result", Text),
+    Column("reason", Text),
+    Column("started_at", Text, nullable=False),
+    Column("finished_at", Text),
+)
+copilot_actions = Table(
+    "copilot_actions",
+    metadata,
+    Column("turn_id", Text, ForeignKey("copilot_turns.id"), primary_key=True),
+    Column("name", Text, primary_key=True),
+    Column("result", Text, nullable=False),
+)

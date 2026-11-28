@@ -276,6 +276,19 @@ def initialize(directory: Path = DATA, *, reset: bool = False) -> None:
             )
             configuration.put_setting(db, "handlers", handlers)
         seed_security_claim(db, directory, plans)
+        configuration.put_setting(
+            db,
+            "copilot_directory",
+            {
+                kind: read_seed(directory, kind + ".json")
+                + (
+                    read_seed(directory / "security", kind + ".json")
+                    if (directory / "security" / (kind + ".json")).exists()
+                    else []
+                )
+                for kind in ("customers", "policies")
+            },
+        )
         if db.scalar(select(schema.answer_keys.c.claim_id).limit(1)) is None:
             evaluations.seed(db, directory, plans)
         evaluations.seed_references(db, directory)
