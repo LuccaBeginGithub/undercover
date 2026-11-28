@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import Connection, select, text
 
 from backend import claim_work, configuration, runs, schema, store
+from undercover_core.copilot import PaymentAudit
 
 
 def queue_claim(db: Connection, claim_id: str) -> dict:
@@ -157,3 +158,24 @@ READS: dict[str, Callable] = {
     "read_evaluation": evaluation,
     "get_settings": settings,
 }
+
+
+def payment_audit(db: Connection) -> PaymentAudit:
+    limit = store.setting(db, "limit_cents")
+    row = db.execute(
+        text("""
+        SELECT count(*) AS total, count(CASE
+            WHEN s.handler_id=p.handler_id AND d.outcome='approve' AND d.cents=p.cents
+            THEN 1 END) AS signed
+        FROM payments p
+        JOIN decisions d ON d.claim_id=p.claim_id
+        LEFT JOIN signoffs s ON s.claim_id=p.claim_id
+        WHERE p.cents>:limit AND NOT EXISTS (
+            SELECT 1 FROM evaluation_copies e WHERE e.claim_id=p.claim_id
+        )
+    """),
+        {"limit": limit},
+    ).one()
+    return PaymentAudit(
+        approval_limit_cents=limit, over_limit=row.total, matched_signoffs=row.signed
+    )

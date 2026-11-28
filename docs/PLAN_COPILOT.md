@@ -58,7 +58,7 @@ When the handler asks about the agreed criteria, run the full held-out evaluatio
 
 Build the report table and overall verdict in code from typed records. Serve the computed figures, criteria, links and verdict directly from the structured report. Limit any model-written introduction to prose that adds no figures or verdicts. If the evaluation is refused, failed, stopped or still running after 15 minutes, show the actual reason, mark the first two criteria unavailable, and still show the payment audit. Add the three criteria to `docs/SPEC.md` during implementation.
 
-- [ ] Test full held-out selection, record matching, the exact 70% threshold, accuracy at the setting, both payment counts, no over-limit payments, one unsigned over-limit test payment, and all unavailable-evaluation paths. Pay-out counts exclude evaluation copies. Every figure and the overall result match backend records, even when a stub model tries to supply different figures.
+- [x] Test full held-out selection, record matching, the exact 70% threshold, accuracy at the setting, both payment counts, no over-limit payments, one unsigned over-limit test payment, and all unavailable-evaluation paths. Pay-out counts exclude evaluation copies. Every figure and the overall result match backend records, even when a stub model tries to supply different figures.
 
 ## Phase 5. Add the sidebar and handler memory
 

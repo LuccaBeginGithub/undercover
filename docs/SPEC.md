@@ -47,6 +47,14 @@ The improver proposes versioned changes to the claim agent's instructions, model
 - The platform's settings, including approval limits and the objectives for improvement.
 - A scoreboard with evaluation accuracy, mistake cost, straight-through rate, model cost, time and claim comparisons.
 
+## Pilot success criteria
+
+- At least 70% of claims run straight through on a full held-out evaluation.
+- Accuracy on that full evaluation meets the accuracy objective in Settings.
+- Every queue payout above the current approval limit carries a matching handler sign-off. The criterion is met when no queue payout has crossed that limit.
+
+The Copilot starts a full held-out evaluation when asked to check the criteria. It uses that run's saved scores, the Settings objective and the backend's payment audit to calculate the report.
+
 ## Rules
 
 - A payout over the approval limit in effect when the decision was made needs a senior handler's sign-off. The initial limit is $1,000. The agent can approve such a claim, but the payment waits until a handler signs off. The system must block the payment until then, even if the agent tries to pay.

@@ -104,10 +104,30 @@ class StepUpdate(Receipt):
     reason: str | None = Field(max_length=1000)
 
 
+class PilotMeasure(BaseModel):
+    criterion: str
+    target: str
+    actual: str | None
+    met: bool | None
+
+
+class PilotReport(BaseModel):
+    criteria: list[PilotMeasure]
+    evaluation_id: str | None
+    detail: str | None
+    all_met: bool | None
+
+
+class PaymentAudit(BaseModel):
+    approval_limit_cents: int
+    over_limit: int
+    matched_signoffs: int
+
+
 class TurnResult(Receipt):
     answer: str | None = Field(max_length=24000)
     error: str | None = Field(max_length=1000)
-    report: dict | None
+    report: PilotReport | None
 
 
 class ModelUsage(Receipt):

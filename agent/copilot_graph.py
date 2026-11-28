@@ -15,7 +15,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, interrupt
 from langsmith import tracing_context
 
-from agent import copilot_tools, copilot_wait, main
+from agent import copilot_report, copilot_tools, copilot_wait, main
 from agent.copilot_client import TurnContext
 from agent.usage import reported_usage
 from undercover_core.copilot import COPILOT_ACTIONS
@@ -42,6 +42,7 @@ class State(TypedDict):
     clarification: str | None
     action: dict
     approved: NotRequired[bool]
+    report: NotRequired[dict]
 
 
 def model(name: str):
@@ -118,7 +119,11 @@ def action_reply(turn: TurnContext, result: dict, grant: dict) -> str:
 
 
 def followup(state: State, runtime: Runtime[TurnContext]) -> dict:
-    return answer(action_reply(runtime.context, state["action"], state["grant"] or {}))
+    grant = state["grant"] or {}
+    if grant.get("report"):
+        report = copilot_report.report(runtime.context, state["action"])
+        return answer(copilot_report.headline(report)) | {"report": report.model_dump()}
+    return answer(action_reply(runtime.context, state["action"], grant))
 
 
 def graph(saver: BaseCheckpointSaver, name: str):
@@ -214,4 +219,7 @@ def execute(turn: TurnContext, record: dict, saver: BaseCheckpointSaver) -> None
         result["messages"][-1].text
         or "I could not form an answer. Try another message."
     )
-    turn.callback("finish", {"answer": text[:24000], "error": None, "report": None})
+    turn.callback(
+        "finish",
+        {"answer": text[:24000], "error": None, "report": result.get("report")},
+    )

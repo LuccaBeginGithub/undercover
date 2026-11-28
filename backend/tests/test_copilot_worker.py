@@ -9,7 +9,13 @@ from fastapi.testclient import TestClient
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
-from agent import checkpoints, copilot_graph, copilot_service, copilot_wait
+from agent import (
+    checkpoints,
+    copilot_graph,
+    copilot_report,
+    copilot_service,
+    copilot_wait,
+)
 from agent.copilot_client import TurnContext
 from backend import (
     copilot_client,
@@ -424,3 +430,79 @@ def test_wait_keeps_its_id_and_expires_without_model(monkeypatch):
     )
     assert result == {"id": "original", "status": "running"}
     assert reads == [("read_dispatch", "original"), ("read_dispatch", "original")]
+
+
+@pytest.mark.parametrize("result", ["finished", "stopped", "running", "refused"])
+def test_pilot_report_uses_full_held_out_scores_and_audit(
+    connected_copilot, monkeypatch, result
+):
+    api, worker, _ = connected_copilot
+    settings = api.get("/api/settings").json()["values"]
+    settings["objectives"]["accuracy"] = 0.85
+    api.put("/api/settings", json=settings).raise_for_status()
+    claim_id = "CLM-1001"
+    if result == "stopped":
+        seed_hold(api, claim_id)
+        with store.database(write=True) as db:
+            db.execute(
+                schema.payments.insert().values(claim_id=claim_id, cents=142_000)
+            )
+    if result == "finished":
+        seed_hold(api, claim_id)
+        api.post(f"/api/claims/{claim_id}/sign-off").raise_for_status()
+
+    def accept(_payload, run_id):
+        with store.database(write=True) as db:
+            runtime_schedule.accept(db, run_id, "work_run")
+            run = (
+                db.execute(schema.runs.select().where(schema.runs.c.id == run_id))
+                .mappings()
+                .one()
+            )
+            if run["dataset"] != "queue":
+                assert (run["dataset"], run["tiny"], run["concurrency"]) == (
+                    "held_out",
+                    0,
+                    25,
+                )
+
+    def read_result(_turn, action):
+        return action | {
+            "status": result,
+            "stop_reason": "Worker stopped.",
+            "scores": {"straight_through": 0.7, "accuracy": 0.85},
+        }
+
+    monkeypatch.setattr(worker_client, "send", accept)
+    monkeypatch.setattr(copilot_report, "wait_for_run", read_result)
+    monkeypatch.setattr(
+        copilot_graph, "model", lambda *_: pytest.fail("No model calculates the report")
+    )
+    if result == "refused":
+        api.post("/api/dispatches", json={"concurrency": 1}).raise_for_status()
+    path = open_chat(api)
+    with worker():
+        send(api, path, "Are we meeting the success criteria we agreed?")
+    [turn] = api.get(path).json()["turns"]
+    assert turn["calls"] == 0
+    report = turn["report"]
+    straight, accuracy, payout = report["criteria"]
+    if result == "finished":
+        assert (straight["actual"], straight["met"]) == ("70.0%", True)
+        assert (accuracy["actual"], accuracy["target"], accuracy["met"]) == (
+            "85.0%",
+            "85.0%",
+            True,
+        )
+        assert report["all_met"] is True
+        assert payout["actual"] == "1 of 1 signed off"
+    else:
+        assert straight["actual"] is None
+        assert accuracy["actual"] is None
+        assert report["detail"]
+    if result == "stopped":
+        assert payout["actual"] == "0 of 1 signed off"
+        assert payout["met"] is False
+    if result in {"refused", "running"}:
+        assert payout["actual"] == "No queue payments over the limit"
+        assert payout["met"] is True

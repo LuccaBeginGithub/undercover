@@ -21,6 +21,7 @@ from undercover_core.copilot import (
     Confirm,
     ModelUsage,
     NewTurn,
+    PaymentAudit,
     ReadTool,
     Receipt,
     StepUpdate,
@@ -215,7 +216,7 @@ def finish(
             record,
             answer=outcome.answer,
             error=outcome.error,
-            report=outcome.report,
+            report=outcome.report.model_dump() if outcome.report else None,
         )
     return {"saved": True}
 
@@ -259,3 +260,10 @@ def action(
         except HTTPException as exc:
             return result.value | {"delivery": exc.detail}
     return result.value
+
+
+@router.get("/payment-audit", operation_id="audit_copilot_payments")
+def payment_audit(_handler: SignedIn) -> PaymentAudit:
+    """Count queue payments over the current limit and their matching sign-offs."""
+    with store.database() as db:
+        return copilot_reads.payment_audit(db)

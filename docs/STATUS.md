@@ -239,3 +239,5 @@ The backend stores per-handler conversations, serializes turn admission and expi
 The private Copilot worker verifies the handler session, runs a checkpointed model and tool loop and records usage and tool cards. The browser action client can renew a short-lived session before sending a turn.
 
 Copilot starts and follows the exact Runtime run requested by the handler. It saves sign-off confirmations with the held decision revision and checks that revision again before paying. Send-back uses the same settlement rules as the claim page.
+
+The success criteria report uses the full held-out run, the Settings accuracy objective and an audit of signed queue payments. It reports the payment audit even when the evaluation cannot supply scores.
