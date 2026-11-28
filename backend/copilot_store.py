@@ -252,3 +252,38 @@ def view(db: Connection, identifier: str, handler_id: str) -> dict:
             for record in ordered(db, identifier)
         ]
     }
+
+
+def finish(
+    db: Connection,
+    record: dict,
+    *,
+    answer: str | None,
+    error: str | None,
+    report: dict | None,
+) -> None:
+    now = store.utc_now()
+    save(
+        db,
+        record,
+        status="failed" if error else "done",
+        answer=answer,
+        error=error,
+        report=json.dumps(report) if report else None,
+        finished_at=now,
+        confirmation=None,
+    )
+    db.execute(
+        steps.update()
+        .where(steps.c.turn_id == record["id"], steps.c.status == "working")
+        .values(
+            status="failed",
+            reason="The turn ended before this step finished.",
+            finished_at=now,
+        )
+    )
+    db.execute(
+        conversations.update()
+        .where(conversations.c.id == record["conversation_id"])
+        .values(updated_at=now)
+    )

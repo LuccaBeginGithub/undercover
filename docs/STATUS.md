@@ -235,3 +235,5 @@ In a disposable PostgreSQL Compose project with two worker replicas, one worker 
 ### Copilot verification
 
 The backend stores per-handler conversations, serializes turn admission and expires abandoned working turns. Signed Copilot reads cover queue records and aggregate evaluation results.
+
+The private Copilot worker verifies the handler session, runs a checkpointed model and tool loop and records usage and tool cards. The browser action client can renew a short-lived session before sending a turn.

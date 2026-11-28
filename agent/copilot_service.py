@@ -1,0 +1,118 @@
+"""Accept bounded Copilot work on a private FastAPI service."""
+
+import logging
+import os
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
+from secrets import compare_digest
+from threading import BoundedSemaphore
+from typing import Literal
+
+import httpx
+from fastapi import FastAPI, HTTPException, Request
+from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
+
+from agent import checkpoints, copilot_graph
+from agent.copilot_client import TurnContext, signed_client
+from undercover_core.copilot import WorkerTurn
+from undercover_core.mcp_client import ToolRefusal, backend_value
+
+logger = logging.getLogger(__name__)
+MAX_TURNS = 4
+
+
+class Health(BaseModel):
+    operation: Literal["health"]
+
+
+class Copilot:
+    def __init__(self, resources: checkpoints.Resources):
+        self.resources = resources
+        self.executor = ThreadPoolExecutor(max_workers=MAX_TURNS)
+        self.slots = BoundedSemaphore(MAX_TURNS)
+
+    def submit(self, work: WorkerTurn, authorization: str) -> None:
+        if not self.slots.acquire(blocking=False):
+            raise HTTPException(409, "Copilot is busy. Try again shortly.")
+        client = signed_client(authorization)
+        try:
+            handler = backend_value(client.get("/api/session"))
+            if handler["handler_id"] != work.handler_id:
+                raise HTTPException(
+                    403, "The signed-in handler does not own this turn."
+                )
+            turn = TurnContext(work, handler, client)
+            record = turn.callback("accept", {}, "POST")
+            self.executor.submit(self.run, turn, record)
+        except BaseException:
+            client.close()
+            self.slots.release()
+            raise
+
+    def run(self, turn: TurnContext, record: dict) -> None:
+        try:
+            copilot_graph.execute(turn, record, self.resources.saver())
+        except Exception as exc:
+            logger.warning(
+                "Copilot turn %s failed (%s).", turn.work.turn_id, type(exc).__name__
+            )
+            try:
+                turn.callback(
+                    "finish",
+                    {
+                        "answer": None,
+                        "report": None,
+                        "error": "Copilot could not finish. Send a new message.",
+                    },
+                )
+            except (httpx.HTTPError, ToolRefusal):
+                logger.warning("Could not report Copilot turn %s.", turn.work.turn_id)
+        finally:
+            turn.client.close()
+            self.slots.release()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    with checkpoints.resources(with_memory=False) as resources:
+        worker = Copilot(resources)
+        app.state.copilot = worker
+        try:
+            yield
+        finally:
+            await run_in_threadpool(worker.executor.shutdown)
+
+
+app = FastAPI(title="UnderCover Copilot", lifespan=lifespan)
+
+
+@app.get("/health", operation_id="copilot_health")
+def health() -> dict:
+    """Report Copilot service readiness."""
+    return {"healthy": True}
+
+
+@app.post("/invocations", operation_id="invoke_copilot")
+def invoke(work: Health | WorkerTurn, request: Request) -> dict:
+    """Accept a saved Copilot turn or report readiness."""
+    if isinstance(work, Health):
+        return health()
+    authorize(request)
+    try:
+        request.app.state.copilot.submit(work, request.headers["Authorization"])
+    except ToolRefusal as error:
+        raise HTTPException(int(error.code), error.reason) from error
+    return {"accepted": True, "id": work.turn_id}
+
+
+def authorize(request: Request) -> None:
+    expected = os.getenv("UNDERCOVER_COPILOT_KEY", "")
+    supplied = request.headers.get("X-Copilot-Key", "")
+    local = request.client and request.client.host in {"127.0.0.1", "::1"}
+    if (expected and not compare_digest(expected.encode(), supplied.encode())) or (
+        not expected and not local
+    ):
+        raise HTTPException(401, "Copilot transport credentials are required.")
+    if not request.headers.get("Authorization", "").startswith("Bearer "):
+        raise HTTPException(401, "A handler session is required.")

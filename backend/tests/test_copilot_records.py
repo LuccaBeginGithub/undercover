@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import configuration, copilot_store, runs, store
+from backend import configuration, copilot_client, copilot_store, runs, store
 from backend.main import app
 from e2e.auth_server import token
 from undercover_core.copilot import COPILOT_ACTIONS, COPILOT_READS
@@ -15,6 +15,7 @@ BASE = "/api/copilot"
 @pytest.fixture
 def api(tmp_path, monkeypatch):
     monkeypatch.setenv("UNDERCOVER_DB", str(tmp_path / "copilot.db"))
+    monkeypatch.setattr(copilot_client, "notify", lambda *_: True)
     with TestClient(app) as client:
         yield client
 

@@ -129,3 +129,10 @@ class ActivityGrant(BaseModel):
     wait: bool = False
     report: bool = False
     another: bool = False
+
+
+class WorkerTurn(Receipt):
+    operation: Literal["turn", "confirm"]
+    conversation_id: Identifier
+    turn_id: Identifier
+    handler_id: Identifier

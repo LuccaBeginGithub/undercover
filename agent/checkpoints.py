@@ -147,13 +147,15 @@ def validate_owner(
 
 
 @contextmanager
-def resources() -> Iterator[Resources]:
+def resources(*, with_memory: bool | None = None) -> Iterator[Resources]:
     url = os.getenv("DATABASE_URL")
     memory_enabled = os.getenv("UNDERCOVER_CUSTOMER_MEMORY_ENABLED", "").lower() in (
         "1",
         "true",
         "yes",
     )
+    if with_memory is not None:
+        memory_enabled = with_memory
     if not url:
         if memory_enabled:
             raise RuntimeError("Customer memory requires a PostgreSQL DATABASE_URL.")

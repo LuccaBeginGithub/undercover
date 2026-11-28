@@ -3504,7 +3504,13 @@ dependencies = [
 ]
 
 [package.dev-dependencies]
-runtime = [
+context = [
+    { name = "mcp" },
+    { name = "python-dotenv" },
+    { name = "pyyaml" },
+    { name = "uvicorn" },
+]
+copilot = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "langchain" },
@@ -3517,12 +3523,6 @@ runtime = [
     { name = "python-dotenv" },
     { name = "uvicorn" },
 ]
-context = [
-    { name = "mcp" },
-    { name = "python-dotenv" },
-    { name = "pyyaml" },
-    { name = "uvicorn" },
-]
 dev = [
     { name = "pytest" },
     { name = "pytest-cov" },
@@ -3532,6 +3532,19 @@ gateway = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "mcp" },
+    { name = "uvicorn" },
+]
+runtime = [
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "langchain" },
+    { name = "langchain-openai" },
+    { name = "langfuse" },
+    { name = "langgraph-checkpoint-postgres" },
+    { name = "langgraph-checkpoint-sqlite" },
+    { name = "mcp" },
+    { name = "psycopg", extra = ["binary"] },
+    { name = "python-dotenv" },
     { name = "uvicorn" },
 ]
 server = [
@@ -3580,7 +3593,13 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-runtime = [
+context = [
+    { name = "mcp", specifier = ">=1.30,<2" },
+    { name = "python-dotenv", specifier = ">=1.2.3" },
+    { name = "pyyaml", specifier = ">=6.0.3" },
+    { name = "uvicorn", specifier = ">=0.54.0" },
+]
+copilot = [
     { name = "fastapi", specifier = ">=0.141.1" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "langchain", specifier = ">=1.4.2" },
@@ -3593,12 +3612,6 @@ runtime = [
     { name = "python-dotenv", specifier = ">=1.2.3" },
     { name = "uvicorn", specifier = ">=0.54.0" },
 ]
-context = [
-    { name = "mcp", specifier = ">=1.30,<2" },
-    { name = "python-dotenv", specifier = ">=1.2.3" },
-    { name = "pyyaml", specifier = ">=6.0.3" },
-    { name = "uvicorn", specifier = ">=0.54.0" },
-]
 dev = [
     { name = "pytest", specifier = ">=9.1.1" },
     { name = "pytest-cov", specifier = ">=7.1.0" },
@@ -3608,6 +3621,19 @@ gateway = [
     { name = "fastapi", specifier = ">=0.141.1" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "mcp", specifier = ">=1.30,<2" },
+    { name = "uvicorn", specifier = ">=0.54.0" },
+]
+runtime = [
+    { name = "fastapi", specifier = ">=0.141.1" },
+    { name = "httpx", specifier = ">=0.28.1" },
+    { name = "langchain", specifier = ">=1.4.2" },
+    { name = "langchain-openai", specifier = ">=1.6.2" },
+    { name = "langfuse", specifier = ">=4.16.0" },
+    { name = "langgraph-checkpoint-postgres", specifier = ">=3.1.2" },
+    { name = "langgraph-checkpoint-sqlite", specifier = ">=3" },
+    { name = "mcp", specifier = ">=1.30,<2" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.3.6" },
+    { name = "python-dotenv", specifier = ">=1.2.3" },
     { name = "uvicorn", specifier = ">=0.54.0" },
 ]
 server = [

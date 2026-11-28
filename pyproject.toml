@@ -64,6 +64,7 @@ runtime = [
     "python-dotenv>=1.2.3",
     "uvicorn>=0.54.0",
 ]
+copilot = [{ include-group = "runtime" }]
 gateway = [
     "fastapi>=0.141.1",
     "httpx>=0.28.1",
