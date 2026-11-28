@@ -5,7 +5,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from secrets import compare_digest
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Event, Thread
 from typing import Literal
 
 import httpx
@@ -15,6 +15,7 @@ from starlette.concurrency import run_in_threadpool
 
 from agent import checkpoints, copilot_graph
 from agent.copilot_client import TurnContext, signed_client
+from agent.copilot_memory import HandlerMemory
 from undercover_core.copilot import WorkerTurn
 from undercover_core.mcp_client import ToolRefusal, backend_value
 
@@ -31,6 +32,11 @@ class Copilot:
         self.resources = resources
         self.executor = ThreadPoolExecutor(max_workers=MAX_TURNS)
         self.slots = BoundedSemaphore(MAX_TURNS)
+        self.memory = (
+            HandlerMemory(resources.memory, resources.memory_transaction)
+            if resources.memory is not None
+            else None
+        )
 
     def submit(self, work: WorkerTurn, authorization: str) -> None:
         if not self.slots.acquire(blocking=False):
@@ -42,7 +48,7 @@ class Copilot:
                 raise HTTPException(
                     403, "The signed-in handler does not own this turn."
                 )
-            turn = TurnContext(work, handler, client)
+            turn = TurnContext(work, handler, client, self.memory)
             record = turn.callback("accept", {}, "POST")
             self.executor.submit(self.run, turn, record)
         except BaseException:
@@ -75,13 +81,27 @@ class Copilot:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    with checkpoints.resources(with_memory=False) as resources:
+    memory_enabled = os.getenv("UNDERCOVER_COPILOT_MEMORY_ENABLED", "").lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    with checkpoints.resources(with_memory=memory_enabled) as resources:
         worker = Copilot(resources)
+        stop = Event()
+        extractor = (
+            Thread(target=worker.memory.work, args=(stop,)) if worker.memory else None
+        )
+        if extractor:
+            extractor.start()
         app.state.copilot = worker
         try:
             yield
         finally:
             await run_in_threadpool(worker.executor.shutdown)
+            stop.set()
+            if extractor:
+                await run_in_threadpool(extractor.join)
 
 
 app = FastAPI(title="UnderCover Copilot", lifespan=lifespan)

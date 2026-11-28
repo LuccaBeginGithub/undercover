@@ -6,6 +6,7 @@ import { Improvement } from "./Improvement";
 import { SettingsPage } from "./Settings";
 import { auth, useHandler } from "./auth";
 import { SignIn } from "./SignIn";
+import { CopilotSidebar } from "./CopilotSidebar";
 import "./style.css";
 
 function subscribe(change: () => void) {
@@ -94,7 +95,12 @@ function Workspace() {
           </div>
         </div>
       </div>
-      <main>{page.content}</main>
+      <div className="workspace">
+        <main>{page.content}</main>
+        {handler && (
+          <CopilotSidebar key={handler.handler_id} handler={handler} />
+        )}
+      </div>
     </>
   );
 }

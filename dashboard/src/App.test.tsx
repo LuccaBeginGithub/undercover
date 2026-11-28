@@ -132,6 +132,7 @@ function serve() {
     else if (url.endsWith("/handlers"))
       body = [{ handler_id: "H1", name: "Alex", can_approve_over_limit: true }];
     else if (url.endsWith("/claims")) body = [row];
+    else if (url.endsWith("/copilot/conversations")) body = [];
     else if (url.endsWith("/improvement/overview"))
       body = {
         current: {
@@ -170,7 +171,7 @@ it("opens the queue, filters it and displays instructions", async () => {
   expect(screen.queryByText("Claims operations")).toBeNull();
   route("instructions");
   expect(await screen.findByText("Apply the policy wording.")).toBeDefined();
-  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(within(screen.getByRole("main")).queryByRole("textbox")).toBeNull();
   route("configuration");
   expect(
     (

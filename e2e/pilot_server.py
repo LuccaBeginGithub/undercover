@@ -16,7 +16,8 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.store.memory import InMemoryStore
 
-from agent import improver, service
+from agent import copilot_graph, improver, service
+from agent.copilot_client import TurnContext
 from agent import main as agent
 from agent.checkpoints import resources
 from agent.memory import Notes
@@ -101,6 +102,12 @@ class PilotModel(BaseChatModel):
                 "The costs qualify. The payment awaits handler sign-off.",
                 "Section 7",
             ),
+            "CLM-1010": (
+                "approve", 1160, "The fixture expenses qualify.", "Section 7",
+            ),
+            "CLM-1011": (
+                "approve", 1350, "The fixture expenses qualify.", "Section 7",
+            ),
             "CLM-1024": (
                 "approve",
                 1200,
@@ -172,6 +179,30 @@ class ImproverModel(PilotModel):
         return None, {}
 
 
+class CopilotModel(PilotModel):
+    def _generate(self, messages, **kwargs):
+        last = messages[-1]
+        if isinstance(last, ToolMessage):
+            reply = AIMessage(content=(
+                "**Saved claim**\n\n"
+                "| Claim | Source |\n| --- | --- |\n| CLM-1001 | Application |"
+            ))
+            return ChatResult(generations=[ChatGeneration(message=reply)])
+        reply = AIMessage(content="", tool_calls=[{
+            "id": str(uuid4()), "name": "get_claim", "args": {"claim_id": "CLM-1001"},
+        }])
+        return ChatResult(generations=[ChatGeneration(message=reply)])
+
+
+def slow_copilot_read(self, name, inputs):
+    if name == "get_claim":
+        time.sleep(2)
+    return original_copilot_read(self, name, inputs)
+
+
+original_copilot_read = TurnContext.read
+
+
 def fixture_screening(messages):
     flagged = json.loads(messages[-1].text)["claim_id"] == "CLM-1901"
     reason = (
@@ -199,18 +230,27 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8011)
     parser.add_argument("--agent", action="store_true")
+    parser.add_argument("--copilot", action="store_true")
     options = parser.parse_args()
     with TemporaryDirectory() as directory:
         os.environ["PYTHON_DOTENV_DISABLED"] = "1"
         os.environ["UNDERCOVER_API_KEY"] = "offline-undercover-agent-fixture-key"
         os.environ.pop("DATABASE_URL", None)
+        os.environ.pop("MODEL_NAME", None)
+        os.environ.pop("UNDERCOVER_COPILOT_MEMORY_ENABLED", None)
+        os.environ["UNDERCOVER_COPILOT_KEY"] = "offline-copilot-transport-fixture-key"
         os.environ.pop("LANGFUSE_PUBLIC_KEY", None)
         os.environ.pop("LANGFUSE_SECRET_KEY", None)
         os.environ.pop("UNDERCOVER_CUSTOMER_MEMORY_ENABLED", None)
         os.environ["UNDERCOVER_DB"] = os.getenv(
             "UNDERCOVER_E2E_DB", str(Path(directory) / "test.db")
         )
-        if options.agent:
+        if options.copilot:
+            os.environ.pop("UNDERCOVER_API_KEY", None)
+            copilot_graph.model = lambda _name: CopilotModel()
+            TurnContext.read = slow_copilot_read
+            uvicorn.run("agent.copilot_service:app", host="127.0.0.1", port=options.port)
+        elif options.agent:
             agent.model = PilotModel
             agent.screening_model = lambda: fixture_screening
             improver.model = ImproverModel

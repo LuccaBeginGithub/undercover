@@ -33,6 +33,7 @@ export default defineConfig({
       env: {
         UNDERCOVER_E2E_DB: testDatabase,
         UNDERCOVER_AGENT: "http://127.0.0.1:8003",
+        UNDERCOVER_COPILOT: "http://127.0.0.1:8015",
         VITE_SUPABASE_URL: "http://127.0.0.1:8012",
       },
       url: apiURL + "/api/health",
@@ -64,6 +65,18 @@ export default defineConfig({
         UNDERCOVER_GATEWAY_KEY: "offline-undercover-gateway-fixture-key",
       },
       url: "http://127.0.0.1:8003/ping",
+      reuseExistingServer: false,
+    },
+    {
+      command: "uv run -m e2e.pilot_server --copilot --port 8015",
+      env: {
+        UNDERCOVER_E2E_DB: testDatabase,
+        UNDERCOVER_API_URL: apiURL,
+        UNDERCOVER_GATEWAY_URL: "http://127.0.0.1:8014/mcp",
+        UNDERCOVER_GATEWAY_CONTEXT_KEY:
+          "offline-context-only-gateway-fixture-key",
+      },
+      url: "http://127.0.0.1:8015/health",
       reuseExistingServer: false,
     },
     {

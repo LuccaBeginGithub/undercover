@@ -1,11 +1,18 @@
 """A checkpointed model and tool loop for one Copilot turn."""
 
+import logging
 from decimal import Decimal
 from functools import cache
 from typing import Annotated, NotRequired, TypedDict
 from uuid import uuid4
 
-from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
+from langchain_core.messages import (
+    AIMessage,
+    AnyMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
@@ -21,6 +28,7 @@ from agent.usage import reported_usage
 from undercover_core.copilot import COPILOT_ACTIONS
 from undercover_core.model_choice import DEFAULT_MODEL
 
+logger = logging.getLogger(__name__)
 MAX_CALLS = 25
 INSTRUCTIONS = """You are the UnderCover Copilot for signed-in claims handlers.
 Help them understand their queue, policies, customers, context and agent work.
@@ -43,6 +51,7 @@ class State(TypedDict):
     action: dict
     approved: NotRequired[bool]
     report: NotRequired[dict]
+    memory: NotRequired[list[dict]]
 
 
 def model(name: str):
@@ -54,9 +63,10 @@ def after_model(state: State) -> str:
     return "tools" if isinstance(message, AIMessage) and message.tool_calls else END
 
 
-def begin(state: State) -> dict:
+def begin(state: State, runtime: Runtime[TurnContext]) -> dict:
+    hints = memory_hints(runtime.context, state["messages"][-1].text)
     if clarification := state["clarification"]:
-        return answer(clarification)
+        return answer(clarification) | hints
     if grant := state["grant"]:
         return {
             "messages": [
@@ -67,8 +77,20 @@ def begin(state: State) -> dict:
                     ],
                 )
             ]
-        }
-    return {}
+        } | hints
+    return hints
+
+
+def memory_hints(turn: TurnContext, query: str) -> dict:
+    if not (memory := turn.memory):
+        return {}
+    result = turn.card(
+        "memory",
+        "search_handler_memory",
+        {"query": query},
+        lambda: memory.search(turn.handler["handler_id"], query),
+    )
+    return {"memory": result} if isinstance(result, list) else {}
 
 
 def after_begin(state: State) -> str:
@@ -145,7 +167,11 @@ def graph(saver: BaseCheckpointSaver, name: str):
                 ]
             }
         handler = runtime.context.handler
-        prompt = SystemMessage(content=f"{INSTRUCTIONS}\nHandler: {handler['name']}.")
+        prompt = SystemMessage(
+            content=f"{INSTRUCTIONS}\nHandler: {handler['name']}."
+            f"\nUse these recorded preferences when relevant: "
+            f"{state.get('memory', [])}."
+        )
         reply = selected().invoke([prompt, *state["messages"]])
         cost = Decimal(state["cost"])
         if isinstance(reply, AIMessage):
@@ -223,3 +249,21 @@ def execute(turn: TurnContext, record: dict, saver: BaseCheckpointSaver) -> None
         "finish",
         {"answer": text[:24000], "error": None, "report": result.get("report")},
     )
+    remember(turn, record, result, text)
+
+
+def remember(turn: TurnContext, record: dict, result: dict, text: str) -> None:
+    if not (memory := turn.memory):
+        return
+    has_tools = any(isinstance(message, ToolMessage) for message in result["messages"])
+    try:
+        memory.enqueue(
+            turn.handler["handler_id"],
+            turn.work.turn_id,
+            record["message"],
+            "" if has_tools else text,
+        )
+    except Exception:
+        logger.warning(
+            "Could not enqueue Copilot memory for turn %s.", turn.work.turn_id
+        )

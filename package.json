@@ -7,9 +7,10 @@
   },
   "scripts": {
     "prepare": "lefthook install && playwright install chromium",
-    "dev": "concurrently -k -n backend,agent,context,dashboard npm:dev:backend npm:dev:agent npm:dev:context npm:dev:dashboard",
+    "dev": "concurrently -k -n backend,agent,context,copilot,dashboard npm:dev:backend npm:dev:agent npm:dev:context npm:dev:copilot npm:dev:dashboard",
     "dev:backend": "uv run -m uvicorn backend.main:app --env-file .env",
     "dev:agent": "uv run -m uvicorn agent.service:app --port 8002 --env-file .env",
+    "dev:copilot": "uv run -m uvicorn agent.copilot_service:app --port 8081 --env-file .env",
     "dev:context": "uv run -m context",
     "seed": "uv run -m backend.reset",
     "dev:dashboard": "vite dashboard",
@@ -24,7 +25,9 @@
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",
     "react": "^19.3.0",
-    "react-dom": "^19.3.0"
+    "react-dom": "^19.3.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

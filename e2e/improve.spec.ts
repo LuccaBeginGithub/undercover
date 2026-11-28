@@ -61,6 +61,9 @@ test("revises and approves a saved proposal", async ({ page }) => {
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
     .toBe(390);
+  const copilot = page.getByRole("complementary", { name: "Copilot" });
+  await expect(copilot).toBeInViewport();
+  await copilot.getByRole("button", { name: "Collapse Copilot" }).click();
   await page.getByRole("button", { name: "Reject proposal" }).click();
   await page.getByLabel("Reason for rejection").fill("Use a general rule.");
   await page.getByRole("button", { name: "Confirm", exact: true }).click();
@@ -101,4 +104,6 @@ test("revises and approves a saved proposal", async ({ page }) => {
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
     .toBe(390);
+  await page.getByRole("button", { name: "Open Copilot" }).click();
+  await expect(copilot).toBeInViewport();
 });

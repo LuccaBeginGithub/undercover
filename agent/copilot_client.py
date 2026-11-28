@@ -7,8 +7,11 @@ from uuid import uuid4
 
 import httpx
 
+from agent.copilot_memory import HandlerMemory
+from agent.tool_routes import context_entries
 from undercover_core.copilot import ToolKind, WorkerTurn
 from undercover_core.mcp_client import ToolRefusal, backend_value
+from undercover_core.tool_contracts import CONTEXT_PREFIX
 
 
 def signed_client(authorization: str) -> httpx.Client:
@@ -24,6 +27,7 @@ class TurnContext:
     work: WorkerTurn
     handler: dict
     client: httpx.Client = field(repr=False)
+    memory: HandlerMemory | None = None
 
     @property
     def path(self) -> str:
@@ -67,5 +71,13 @@ class TurnContext:
             self.callback("step", step | {"status": "failed", "reason": reason})
             return {"failed": reason}
         preview = json.dumps(value, ensure_ascii=False)
+        if kind == "context":
+            sources = context_entries(
+                name.removeprefix(CONTEXT_PREFIX), step["main_input"], value
+            )
+            provenance = dict.fromkeys(
+                f"{source.file} · {source.owner}" for source in sources
+            )
+            preview = "\n".join(provenance) + "\n" + preview
         self.callback("step", step | {"status": "done", "result": preview[:6000]})
         return value
