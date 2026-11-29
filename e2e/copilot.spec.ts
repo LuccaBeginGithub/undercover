@@ -51,6 +51,13 @@ test("shows live cards, formats answers, and keeps a confirmation after reload",
       .getByText("This claim is not waiting for sign-off.", { exact: true })
       .last(),
   ).toBeVisible();
+  await page.goto("/#queue");
+  const claims = page.getByRole("region", { name: "Claim list" });
+  await expect(claims.getByRole("row", { name: /CLM-1011/ })).toContainText(
+    "Decided",
+  );
+  const payout = claims.getByRole("row", { name: /CLM-1010/ });
+  await expect(payout).toContainText("Waiting for sign-off");
   await ask(page, "Sign off CLM-1010");
   await expect(
     sidebar.getByRole("region", { name: "Confirm payment" }),
@@ -63,6 +70,7 @@ test("shows live cards, formats answers, and keeps a confirmation after reload",
   await expect(card).toContainText("$1,160.00");
   await card.getByRole("button", { name: "Sign off and pay" }).click();
   await expect(sidebar.getByText(/Signed off CLM-1010/)).toBeVisible();
+  await expect(payout).toContainText("Decided");
 
   await sidebar.getByRole("button", { name: "New chat" }).click();
   await expect(sidebar.getByText("Hello, Dana.")).toBeVisible();

@@ -78,7 +78,7 @@ export async function sendCopilot(
   value: object,
   authorization: string,
 ) {
-  await api(path, {
+  return api<{ turn_id: string }>(path, {
     method: "POST",
     headers: {
       Authorization: authorization,

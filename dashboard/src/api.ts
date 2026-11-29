@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { auth } from "./auth";
 
 export async function api<T>(path: string, options?: RequestInit): Promise<T> {
@@ -30,6 +30,9 @@ export function useResource<T>(
   const [data, setData] = useState<T>();
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
+  const refresh = useCallback(() => {
+    setRevision((value) => value + 1);
+  }, []);
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -65,8 +68,6 @@ export function useResource<T>(
     data,
     error,
     setData,
-    refresh: () => {
-      setRevision((v) => v + 1);
-    },
+    refresh,
   };
 }

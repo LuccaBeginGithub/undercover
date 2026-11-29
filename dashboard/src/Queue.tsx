@@ -1,15 +1,17 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, useResource } from "./api";
 import {
   date,
   label,
   money,
   outcomes,
+  queueChangeEvent,
   statuses,
   type QueueRow,
   type Status,
 } from "./claims";
 import { Badge, Notice } from "./Shared";
+import { Icon } from "./Icon";
 import { QueueRun } from "./QueueRun";
 import type { Run } from "./runs";
 
@@ -19,6 +21,40 @@ async function loadQueue() {
     api<Run | null>("dispatches/latest"),
   ]);
   return { claims, run };
+}
+
+const reviewPickupWindow = 15_000;
+
+function useQueue() {
+  const resumeUntil = useRef(0);
+  const poll = useCallback((data?: Awaited<ReturnType<typeof loadQueue>>) => {
+    if (!data || document.visibilityState === "hidden") return 0;
+    const dispatch = data.run?.status === "running" && !data.run.recoverable;
+    const reviewing = data.claims.some((row) => row.review_active);
+    const awaitingPickup =
+      resumeUntil.current > Date.now() &&
+      data.claims.some((row) => row.status === "sent_back");
+    return dispatch || reviewing || awaitingPickup ? 2000 : 0;
+  }, []);
+  const resource = useResource(loadQueue, poll);
+  const { refresh } = resource;
+  useEffect(() => {
+    function onVisible() {
+      if (document.visibilityState === "visible") refresh();
+    }
+    function onChange(event: Event) {
+      if ((event as CustomEvent<boolean>).detail)
+        resumeUntil.current = Date.now() + reviewPickupWindow;
+      refresh();
+    }
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener(queueChangeEvent, onChange);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener(queueChangeEvent, onChange);
+    };
+  }, [refresh]);
+  return resource;
 }
 
 function ClaimList({
@@ -111,7 +147,7 @@ function ClaimList({
 }
 
 export function Queue() {
-  const { data, error, refresh } = useResource(loadQueue, 2000);
+  const { data, error, refresh } = useQueue();
   const [filter, setFilter] = useState<Status | null>(null);
   const claims = data?.claims ?? [];
   const rows = claims.filter((row) => !filter || row.status === filter);
@@ -119,7 +155,18 @@ export function Queue() {
     <div className="stack dashboard-page queue-page">
       <header className="page-title">
         <h1>Claims queue</h1>
-        {data && <span className="count-pill">{claims.length} claims</span>}
+        <div className="queue-actions">
+          {data && <span className="count-pill">{claims.length} claims</span>}
+          <button
+            type="button"
+            className="icon-button refresh-button"
+            aria-label="Refresh queue"
+            title="Refresh queue"
+            onClick={refresh}
+          >
+            <Icon name="refresh" />
+          </button>
+        </div>
       </header>
       {error && <Notice message={error} retry={refresh} />}
       {!data && !error && <p role="status">Loading queue…</p>}

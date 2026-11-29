@@ -14,6 +14,14 @@ export const outcomes = {
 };
 export type Outcome = keyof typeof outcomes;
 
+export const queueChangeEvent = "undercover:queue-change";
+
+export function notifyQueueChange(awaitReview: boolean) {
+  window.dispatchEvent(
+    new CustomEvent(queueChangeEvent, { detail: awaitReview }),
+  );
+}
+
 export interface QueueRow {
   claim_id: string;
   summary: string;
@@ -22,12 +30,13 @@ export interface QueueRow {
   submitted_on: string;
   amount_claimed: number;
   status: Status;
+  review_active: boolean;
   decision_outcome: Outcome | null;
   payout: number | null;
 }
 export interface Claim extends Omit<
   QueueRow,
-  "customer_name" | "decision_outcome" | "payout"
+  "customer_name" | "decision_outcome" | "payout" | "review_active"
 > {
   evaluation_copy: boolean;
   story: string;

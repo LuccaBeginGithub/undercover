@@ -98,7 +98,11 @@ def health() -> dict[str, str]:
 def list_claims() -> list[dict]:
     """List the claims in queue order."""
     with store.database() as db:
-        return store.queue(db, include_summary=True)
+        active = claim_work.active_ids(db)
+        return [
+            row | {"review_active": row["claim_id"] in active}
+            for row in store.queue(db, include_summary=True)
+        ]
 
 
 @app.get(

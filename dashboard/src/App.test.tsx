@@ -8,7 +8,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "./App";
-import type { Claim, QueueRow } from "./claims";
+import { notifyQueueChange, type Claim, type QueueRow } from "./claims";
+import { Queue } from "./Queue";
 
 vi.mock("./auth", async (original) => ({
   ...(await original<typeof import("./auth")>()),
@@ -26,6 +27,7 @@ const row: QueueRow = {
   submitted_on: "2026-05-03",
   amount_claimed: 1010,
   status: "waiting",
+  review_active: false,
   decision_outcome: null,
   payout: null,
 };
@@ -71,6 +73,7 @@ afterEach(() => {
   cleanup();
   history.replaceState(null, "", "#queue");
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 function route(hash: string) {
   act(() => {
@@ -237,6 +240,85 @@ it("sends the dispatch concurrency and shows a running dispatch", async () => {
   expect(
     fetcher.mock.calls.find(([url]) => url.endsWith("/dispatches"))?.[1]?.body,
   ).toBe('{"concurrency":3}');
+});
+
+it("stops polling once the dispatch and individual reviews finish", async () => {
+  vi.useFakeTimers();
+  let dispatch = "running";
+  let active = false;
+  let reads = 0;
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/api/claims") {
+      reads += 1;
+      return Promise.resolve(
+        Response.json([
+          { ...row, status: "in_progress", review_active: active },
+        ]),
+      );
+    }
+    return Promise.resolve(
+      Response.json({
+        id: "dispatch",
+        status: dispatch,
+        concurrency: 3,
+        started_at: "2026-05-03T11:00:00Z",
+        items: [],
+        cost: 0,
+        seconds: 0,
+        outcomes: { approve: 0, decline: 0, refer: 0 },
+        missing_usage: 0,
+      }),
+    );
+  });
+  render(<Queue />);
+  const advance = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  await advance(0);
+  expect(reads).toBe(1);
+  dispatch = "finished";
+  await advance(10_000);
+  expect(reads).toBe(2);
+  expect(screen.getByRole("status").textContent).toContain("Finished");
+
+  active = true;
+  fireEvent.click(screen.getByRole("button", { name: "Refresh queue" }));
+  await advance(0);
+  expect(reads).toBe(3);
+  active = false;
+  await advance(10_000);
+  expect(reads).toBe(4);
+  fireEvent(document, new Event("visibilitychange"));
+  await advance(10_000);
+  expect(reads).toBe(5);
+});
+
+it("briefly follows a send-back that is waiting for the worker", async () => {
+  vi.useFakeTimers();
+  let reads = 0;
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url !== "/api/claims") return Promise.resolve(Response.json(null));
+    reads += 1;
+    return Promise.resolve(Response.json([{ ...row, status: "sent_back" }]));
+  });
+  render(<Queue />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10_000);
+  });
+  expect(reads).toBe(1);
+  act(() => {
+    notifyQueueChange(true);
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(20_000);
+  });
+  expect(reads).toBeGreaterThan(2);
+  const afterPickup = reads;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10_000);
+  });
+  expect(reads).toBe(afterPickup);
 });
 
 it("validates concurrency and reports a start error", async () => {

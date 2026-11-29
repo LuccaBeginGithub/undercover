@@ -13,7 +13,7 @@ import {
 } from "./copilot";
 import { CopilotRun } from "./CopilotRun";
 import { Icon } from "./Icon";
-import { dateTime } from "./claims";
+import { dateTime, notifyQueueChange } from "./claims";
 import "./copilot.css";
 
 const collapseKey = "undercover.copilot.collapsed";
@@ -46,6 +46,29 @@ function useConversation(handlerId: string) {
   return { history, resource, current, selected, choose };
 }
 
+function useQueueActionWatcher(turn?: Turn) {
+  const watch = useRef<{
+    id: string;
+    completedSteps: number;
+    payment: boolean;
+  } | null>(null);
+  useEffect(() => {
+    const pending = watch.current;
+    if (!pending || turn?.id !== pending.id) return;
+    const action = turn.steps.slice(pending.completedSteps).find((step) => {
+      if (step.kind !== "action" || step.status !== "done") return false;
+      return pending.payment
+        ? step.name === "sign_off_claim"
+        : step.name === "start_dispatch" || step.name === "send_back_claim";
+    });
+    if (action) {
+      watch.current = null;
+      notifyQueueChange(action.name === "send_back_claim");
+    }
+  }, [turn]);
+  return watch;
+}
+
 export function CopilotSidebar({
   handler,
 }: {
@@ -61,6 +84,7 @@ export function CopilotSidebar({
     handler.handler_id,
   );
   const last = current?.turns.at(-1);
+  const queueWatch = useQueueActionWatcher(last);
   const waiting = last?.status === "waiting";
   const loading = Boolean(selected && !current && !resource.error);
   const locked = busy || loading || last?.status === "working" || waiting;
@@ -97,11 +121,16 @@ export function CopilotSidebar({
     void request(async () => {
       const auth = await actionAuthorization();
       const id = current?.id ?? (await createConversation(auth)).id;
-      await sendCopilot(
+      const saved = await sendCopilot(
         conversationPath(id) + "/turns",
         { message: text.trim() },
         auth,
       );
+      queueWatch.current = {
+        id: saved.turn_id,
+        completedSteps: 0,
+        payment: false,
+      };
       selectConversation(id);
     });
   }
@@ -111,11 +140,17 @@ export function CopilotSidebar({
     const id = turn.confirmation.id;
     void request(async () => {
       const auth = await actionAuthorization();
-      await sendCopilot(
+      const saved = await sendCopilot(
         conversationPath(current.id) + "/turns/" + turn.id + "/confirm",
         { confirmation_id: id, approved },
         auth,
       );
+      if (approved)
+        queueWatch.current = {
+          id: saved.turn_id,
+          completedSteps: turn.steps.length,
+          payment: true,
+        };
     });
   }
 
