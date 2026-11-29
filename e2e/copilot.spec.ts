@@ -10,10 +10,14 @@ async function ask(page: Page, message: string) {
 test("shows live cards, formats answers, and keeps a confirmation after reload", async ({
   page,
 }) => {
-  await page.goto("/#claims/CLM-1010");
+  await page.goto("/#claims/CLM-1018", { waitUntil: "domcontentloaded" });
   await signIn(page);
   const sidebar = page.getByRole("complementary", { name: "Copilot" });
   await expect(sidebar.getByText("Hello, Dana.")).toBeVisible();
+  await page.getByRole("button", { name: "Start review", exact: true }).click();
+  const reason = "The evidence is incomplete. Request the missing receipt.";
+  await expect(page.getByText(reason, { exact: true })).toBeVisible();
+  await page.goto("/#claims/CLM-1010");
   await page.getByRole("button", { name: "Start review", exact: true }).click();
   await expect(page.getByText("Payment held for sign-off")).toBeVisible();
   await page.goto("/#claims/CLM-1011");
@@ -24,6 +28,9 @@ test("shows live cards, formats answers, and keeps a confirmation after reload",
   await expect(sidebar.getByText("Payouts awaiting sign-off")).toBeVisible();
   await expect(sidebar.getByRole("link", { name: "CLM-1010" })).toBeVisible();
   await expect(sidebar.getByText("list_claims", { exact: true })).toBeVisible();
+  await ask(page, "这些claim分别为什么refer");
+  const referral = sidebar.getByRole("listitem").filter({ hasText: reason });
+  await expect(referral.getByRole("link", { name: "CLM-1018" })).toBeVisible();
   await sidebar.getByRole("button", { name: "New chat" }).click();
 
   await ask(page, "Read CLM-1001");

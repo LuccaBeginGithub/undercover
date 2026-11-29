@@ -25,9 +25,14 @@ class PolicyId(Arguments):
     policy_id: Identifier
 
 
+class QueueRead(Arguments):
+    referral_ids: Annotated[list[Identifier], Field(min_length=1)] | None = None
+
+
 COPILOT_READS = {
     "list_claims": ToolContract(
-        "Read the claims queue and current claim statuses.", Arguments
+        "Read the queue, or get the recorded referral reasons for supplied claim IDs.",
+        QueueRead,
     ),
     "get_claim": ToolContract(
         "Read a queue claim, its evidence and decision history.", AssignedClaim

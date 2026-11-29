@@ -24,7 +24,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, interrupt
 from langsmith import tracing_context
 
-from agent import copilot_report, copilot_tools, copilot_wait, main
+from agent import copilot_referrals, copilot_report, copilot_tools, copilot_wait, main
 from agent.copilot_client import TurnContext
 from agent.usage import reported_usage
 from undercover_core.copilot import COPILOT_ACTIONS
@@ -89,6 +89,10 @@ def begin(state: State, runtime: Runtime[TurnContext]) -> dict:
         } | hints
     if " ".join(query.rstrip("?.! ").split()).casefold() in QUEUE_REQUESTS:
         return answer(copilot_wait.needs_handler(runtime.context)) | hints
+    messages = state["messages"]
+    previous = messages[-2].text if len(messages) > 1 else ""
+    if reason := copilot_referrals.referral_answer(runtime.context, query, previous):
+        return answer(reason) | hints
     return hints
 
 

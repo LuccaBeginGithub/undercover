@@ -80,6 +80,8 @@ Ask what needs a handler, start a dispatch or evaluation, or request the pilot s
 
 The **What needs me today?** shortcut summarizes the signed-in queue with one queue read and zero model calls. Other questions retry transient provider errors at most twice per model step, with retries counted toward the 25-call limit. A retry uses the same model input and preserves completed tool steps.
 
+Ask **Why were these claims referred?** after the worklist, or give the claim IDs in the question. Copilot loads the current saved referral reasons for those claims in one read. The follow-up also accepts **这些claim分别为什么refer**. It asks for claim IDs when the conversation has no referral list to use.
+
 Set `UNDERCOVER_COPILOT_MEMORY_ENABLED=1` with PostgreSQL to enable background extraction of explicit handler preferences and facts from eligible completed conversations. Notes can appear in a new conversation once extracted. Copilot uses the direct context layer for local development and the context-only gateway credential in Compose.
 
 ## Improvement
@@ -265,5 +267,7 @@ The PostgreSQL Compose stack reached healthy on all six long-running services. I
 A separate Compose run used local Auth and an empty provider key. A worker saved the held-payment confirmation in PostgreSQL. After restarting Copilot, Dana opened the same confirmation, approved it and saw exactly one $1,420.00 simulated payment with zero model calls. A repeated confirmation got 409. Reseeding cleared conversations, action receipts, checkpoints and handler memory. Both test projects used disposable PostgreSQL volumes.
 
 Dana's reported queue shortcut failure saved 11 completed tool steps and an OpenRouter connection error on the fourth model request. After a development stack restart, a replay in her original conversation returned two held payouts and six referrals in 21.3 seconds with one queue read, zero model calls and zero provider cost. The failed turn remains in the conversation history. The browser test exercises the shortcut, and the worker test drops a model connection after a successful tool read to check recovery, exhaustion and the call limit.
+
+Dana's referral follow-up also exhausted its model retries after the tool reads completed. The original Chinese follow-up was replayed against the restarted development stack. It returned all six saved reasons in 17.8 seconds with one signed read and zero model calls. The API regression checks that batch reads exclude evaluation copies even when they have a saved referral decision.
 
 `npm run build` passed. `npm run check` ran from a copy without `.env` using local Auth and scripted models. It passed 168 Python tests, 18 dashboard tests, five isolated service imports and 11 Playwright tests. Python coverage was 92.07% and dashboard statement coverage was 83.19%. The 11 optional Runtime PostgreSQL cases were skipped in this check. The separate Compose runs verified Copilot persistence and recovery on PostgreSQL.

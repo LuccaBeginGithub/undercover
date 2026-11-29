@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import configuration, copilot_client, copilot_store, runs, store
+from backend import configuration, copilot_client, copilot_store, runs, schema, store
 from backend.main import app
 from e2e.auth_server import token
 from undercover_core.copilot import COPILOT_ACTIONS, COPILOT_READS
@@ -125,8 +125,26 @@ def test_model_manifest_and_evaluation_boundary(api):
                 round_id=None,
             ),
         )[0]
+        db.execute(
+            schema.claims.update()
+            .where(schema.claims.c.id == copy_id)
+            .values(
+                status="decided",
+            )
+        )
+        db.execute(
+            schema.decisions.insert().values(
+                claim_id=copy_id,
+                outcome="refer",
+                cents=0,
+                reason="Private evaluation claim decision.",
+                section="Section 11",
+            )
+        )
     for name in ("get_claim", "get_claim_activity"):
         assert read(api, name, {"claim_id": copy_id}).status_code == 404
+    assert read(api, "list_claims", {"referral_ids": [copy_id]}).json() == []
+    assert read(api, "list_claims", {"referral_ids": []}).status_code == 422
     summary = (
         read(api, "read_evaluation", {"run_id": "sample"}, headers=junior())
         .raise_for_status()

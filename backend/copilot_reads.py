@@ -10,6 +10,25 @@ from backend import claim_work, configuration, runs, schema, store
 from undercover_core.copilot import PaymentAudit
 
 
+def queue(db: Connection, referral_ids: list[str] | None = None) -> list[dict]:
+    if referral_ids is None:
+        return store.queue(db)
+    claim, decision, copies = schema.claims, schema.decisions, schema.evaluation_copies
+    evaluation_copy = select(copies.c.claim_id).where(copies.c.claim_id == claim.c.id)
+    rows = db.execute(
+        select(claim.c.id.label("claim_id"), decision.c.reason)
+        .select_from(claim)
+        .join(decision, decision.c.claim_id == claim.c.id)
+        .where(
+            claim.c.id.in_(referral_ids),
+            claim.c.status == "decided",
+            decision.c.outcome == "refer",
+            ~evaluation_copy.exists(),
+        )
+    ).mappings()
+    return [dict(row) for row in rows]
+
+
 def queue_claim(db: Connection, claim_id: str) -> dict:
     claim = store.detail(db, claim_id)
     if claim["evaluation_copy"]:
@@ -147,7 +166,7 @@ def settings(db: Connection) -> dict:
 
 
 READS: dict[str, Callable] = {
-    "list_claims": store.queue,
+    "list_claims": queue,
     "get_claim": queue_claim,
     "get_claim_activity": activity,
     "get_policy": policy,

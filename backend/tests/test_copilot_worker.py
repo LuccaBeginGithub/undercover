@@ -328,6 +328,67 @@ def test_queue_shortcut_uses_one_signed_read_without_a_model(
     assert api.get("/api/dispatches/latest").json() is None
 
 
+def test_referral_followup_uses_saved_queue_ids_and_reasons(
+    connected_copilot, monkeypatch
+):
+    api, worker, _ = connected_copilot
+    monkeypatch.setattr(
+        copilot_graph, "model", lambda _: pytest.fail("Reasons are already recorded")
+    )
+    decisions = {
+        "CLM-1003": "The carrier did not confirm the cause of the delay.",
+        "CLM-1004": "The [receipt] is missing. See earlier claim CLM-1111.",
+    }
+    for identifier, reason in decisions.items():
+        with store.database(write=True) as db:
+            settlement.set_status(db, identifier, "in_progress")
+        api.post(
+            f"/api/claims/{identifier}/decision",
+            json={
+                "outcome": "refer",
+                "payout": 0,
+                "reason": reason,
+                "section": "Section 11",
+                "manual_sections": [10],
+                "decided_by": "UnderCover Agent v1",
+            },
+        ).raise_for_status()
+
+    path = open_chat(api)
+    for message in (
+        "What needs me today?",
+        "这些claim分别为什么refer",
+        "Why were these claims referred?",
+        "Why were CLM-1003 and CLM-1001 referred?",
+    ):
+        with worker():
+            send(api, path, message)
+
+    summary, chinese, english, explicit = api.get(path).json()["turns"]
+    assert "Referred claims** · CLM-1003, CLM-1004" in summary["answer"]
+    for turn in (chinese, english):
+        assert turn["status"] == "done"
+        assert turn["calls"] == turn["cost"] == 0
+        assert turn["answer"] == (
+            "Recorded referral reasons\n\n"
+            "- **CLM-1003** · The carrier did not confirm the cause of the delay.\n"
+            r"- **CLM-1004** · The \[receipt\] is missing. See earlier claim CLM-1111."
+        )
+        [step] = turn["steps"]
+        assert step["name"] == "list_claims"
+        assert step["main_input"] == "['CLM-1003', 'CLM-1004']"
+    assert "CLM-1004" not in explicit["answer"]
+    assert (
+        "**CLM-1001** · A current referral reason is unavailable." in explicit["answer"]
+    )
+    fresh = open_chat(api)
+    with worker():
+        send(api, fresh, "Why were these claims referred?")
+    [unresolved] = api.get(fresh).json()["turns"]
+    assert "Give me their claim IDs" in unresolved["answer"]
+    assert unresolved["steps"] == []
+
+
 def send(api, path, message, **options):
     return (
         api.post(path + "/turns", json={"message": message}, **options)
