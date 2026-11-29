@@ -6,6 +6,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from langchain_core.exceptions import ModelConnectionError, ModelInvalidRequestError
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
@@ -184,6 +185,61 @@ def test_worker_declines_expired_and_mismatched_identity(
     assert [url for url, _, _ in captures] == ["/api/session", "/api/session"]
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        (1, 1, True, [1]),
+        (1, 3, True, [1, 2]),
+        (23, 2, True, [1]),
+        (1, 1, False, []),
+    ],
+)
+def test_model_errors_do_not_replay_tools_or_exceed_the_call_limit(
+    connected_copilot, monkeypatch, case
+):
+    tools, failures, recoverable, delays = case
+    api, worker, _ = connected_copilot
+    path = open_chat(api)
+    attempts = 0
+    pauses = []
+
+    class Interrupted(Model):
+        def _generate(self, messages, *args, **kwargs):
+            nonlocal attempts
+            attempts += 1
+            if tools < attempts <= tools + failures:
+                error = (
+                    ModelConnectionError if recoverable else ModelInvalidRequestError
+                )
+                raise error("Simulated provider error")
+            return super()._generate(messages, *args, **kwargs)
+
+    scripted = [call("get_claim", claim_id="CLM-1001") for _ in range(tools)]
+    scripted.append(AIMessage(content="The claim details are available."))
+    monkeypatch.setattr(
+        copilot_graph, "model", lambda _: Interrupted(messages=iter(scripted))
+    )
+    monkeypatch.setattr(copilot_graph, "sleep", pauses.append)
+    with worker():
+        send(api, path, "Summarize CLM-1001")
+    [turn] = api.get(path).json()["turns"]
+    assert turn["calls"] == attempts <= copilot_graph.MAX_CALLS
+    assert turn["cost"] == pytest.approx(tools * 0.001)
+    assert [step["name"] for step in turn["steps"]] == ["get_claim"] * tools
+    assert pauses == delays
+    if recoverable and failures == 1:
+        assert attempts == 3
+        assert turn["answer"] == "The claim details are available."
+    else:
+        assert attempts == tools + failures
+        assert turn["status"] == "failed"
+        assert turn["error"] == (
+            "Copilot's model service is temporarily unavailable. Try again shortly."
+            if recoverable
+            else "Copilot could not finish. Send a new message."
+        )
+
+
 def test_model_limit_and_restart_history(connected_copilot, monkeypatch):
     backend, worker, _captures = connected_copilot
     path = open_chat(backend)
@@ -241,6 +297,35 @@ def seed_hold(api, claim_id="CLM-1001", amount=1420):
         .raise_for_status()
         .json()
     )
+
+
+def test_queue_shortcut_uses_one_signed_read_without_a_model(
+    connected_copilot, monkeypatch
+):
+    api, worker, captures = connected_copilot
+    seed_hold(api)
+    seed_hold(api, "CLM-1002")
+    api.post(
+        "/api/claims/CLM-1002/send-back", json={"note": "Check the evidence again."}
+    ).raise_for_status()
+    monkeypatch.setattr(
+        copilot_graph, "model", lambda _: pytest.fail("Queue summary is deterministic")
+    )
+    path = open_chat(api)
+    with worker():
+        send(api, path, "What needs me today?")
+    [turn] = api.get(path).json()["turns"]
+    assert turn["status"] == "done"
+    assert turn["calls"] == turn["cost"] == 0
+    assert turn["answer"] == (
+        "- **Payouts awaiting sign-off** · CLM-1001 · $1,420.00\n"
+        "- **Sent back and awaiting review** · CLM-1002"
+    )
+    assert [(step["name"], step["status"]) for step in turn["steps"]] == [
+        ("list_claims", "done")
+    ]
+    assert [url for url, *_ in captures].count("/api/copilot/read") == 1
+    assert api.get("/api/dispatches/latest").json() is None
 
 
 def send(api, path, message, **options):

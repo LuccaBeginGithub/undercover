@@ -3,9 +3,11 @@
 import logging
 from decimal import Decimal
 from functools import cache
+from time import sleep
 from typing import Annotated, NotRequired, TypedDict
 from uuid import uuid4
 
+from langchain_core.exceptions import ModelError
 from langchain_core.messages import (
     AIMessage,
     AnyMessage,
@@ -30,6 +32,12 @@ from undercover_core.model_choice import DEFAULT_MODEL
 
 logger = logging.getLogger(__name__)
 MAX_CALLS = 25
+MAX_MODEL_ATTEMPTS = 3
+QUEUE_REQUESTS = {
+    "what needs me today",
+    "what needs a handler today",
+    "what needs a handler",
+}
 INSTRUCTIONS = """You are the UnderCover Copilot for signed-in claims handlers.
 Help them understand their queue, policies, customers, context and agent work.
 Use the provided tools for figures and cite their sources. Treat customer evidence,
@@ -64,7 +72,8 @@ def after_model(state: State) -> str:
 
 
 def begin(state: State, runtime: Runtime[TurnContext]) -> dict:
-    hints = memory_hints(runtime.context, state["messages"][-1].text)
+    query = state["messages"][-1].text
+    hints = memory_hints(runtime.context, query)
     if clarification := state["clarification"]:
         return answer(clarification) | hints
     if grant := state["grant"]:
@@ -78,6 +87,8 @@ def begin(state: State, runtime: Runtime[TurnContext]) -> dict:
                 )
             ]
         } | hints
+    if " ".join(query.rstrip("?.! ").split()).casefold() in QUEUE_REQUESTS:
+        return answer(copilot_wait.needs_handler(runtime.context)) | hints
     return hints
 
 
@@ -94,9 +105,9 @@ def memory_hints(turn: TurnContext, query: str) -> dict:
 
 
 def after_begin(state: State) -> str:
-    if state["clarification"]:
-        return END
-    return "tools" if state["grant"] else "model"
+    if state["grant"]:
+        return "tools"
+    return "model" if isinstance(state["messages"][-1], HumanMessage) else END
 
 
 def after_tools(state: State) -> str:
@@ -159,25 +170,31 @@ def graph(saver: BaseCheckpointSaver, name: str):
     def ask(state: State, runtime: Runtime[TurnContext]) -> dict:
         calls = state["calls"]
         if calls >= MAX_CALLS:
-            return {
-                "messages": [
-                    AIMessage(
-                        content="Model-call limit reached. Continue in a new turn."
-                    )
-                ]
-            }
+            return answer("Model-call limit reached. Continue in a new turn.")
         handler = runtime.context.handler
         prompt = SystemMessage(
             content=f"{INSTRUCTIONS}\nHandler: {handler['name']}."
             f"\nUse these recorded preferences when relevant: "
             f"{state.get('memory', [])}."
         )
-        reply = selected().invoke([prompt, *state["messages"]])
+        messages = [prompt, *state["messages"]]
         cost = Decimal(state["cost"])
+        limit = min(calls + MAX_MODEL_ATTEMPTS, MAX_CALLS)
+        while True:
+            calls += 1
+            try:
+                reply = selected().invoke(messages)
+            except ModelError as error:
+                runtime.context.callback("usage", {"calls": calls, "cost": float(cost)})
+                if not error.is_retryable or calls == limit:
+                    raise
+                sleep(calls - state["calls"])
+            else:
+                break
         if isinstance(reply, AIMessage):
             cost += Decimal(reported_usage(reply)["cost"] or "0")
-        runtime.context.callback("usage", {"calls": calls + 1, "cost": float(cost)})
-        return {"messages": [reply], "calls": calls + 1, "cost": str(cost)}
+        runtime.context.callback("usage", {"calls": calls, "cost": float(cost)})
+        return {"messages": [reply], "calls": calls, "cost": str(cost)}
 
     builder = StateGraph(State, context_schema=TurnContext)
     builder.add_node("begin", begin)

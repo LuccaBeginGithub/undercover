@@ -10,6 +10,7 @@ from typing import Literal
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
+from langchain_core.exceptions import ModelError
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
@@ -63,14 +64,15 @@ class Copilot:
             logger.warning(
                 "Copilot turn %s failed (%s).", turn.work.turn_id, type(exc).__name__
             )
+            error = (
+                "Copilot's model service is temporarily unavailable. Try again shortly."
+                if isinstance(exc, ModelError) and exc.is_retryable
+                else "Copilot could not finish. Send a new message."
+            )
             try:
                 turn.callback(
                     "finish",
-                    {
-                        "answer": None,
-                        "report": None,
-                        "error": "Copilot could not finish. Send a new message.",
-                    },
+                    {"answer": None, "report": None, "error": error},
                 )
             except (httpx.HTTPError, ToolRefusal):
                 logger.warning("Could not report Copilot turn %s.", turn.work.turn_id)

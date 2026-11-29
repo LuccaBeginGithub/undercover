@@ -78,6 +78,8 @@ Open the sidebar on any signed-in page. Use the **New chat** and **Previous chat
 
 Ask what needs a handler, start a dispatch or evaluation, or request the pilot success report. Copilot uses Settings concurrency unless the handler specifies 1–25. The persisted run link is available if Copilot reaches its 15-minute wait limit. A working turn stops after 20 minutes. A pending payment confirmation remains available after reload or restart. Dana can confirm or cancel the displayed payment, or send a held decision back with a note.
 
+The **What needs me today?** shortcut summarizes the signed-in queue with one queue read and zero model calls. Other questions retry transient provider errors at most twice per model step, with retries counted toward the 25-call limit. A retry uses the same model input and preserves completed tool steps.
+
 Set `UNDERCOVER_COPILOT_MEMORY_ENABLED=1` with PostgreSQL to enable background extraction of explicit handler preferences and facts from eligible completed conversations. Notes can appear in a new conversation once extracted. Copilot uses the direct context layer for local development and the context-only gateway credential in Compose.
 
 ## Improvement
@@ -261,5 +263,7 @@ The full held-out report matched the saved Scoreboard and payment audit. Straigh
 The PostgreSQL Compose stack reached healthy on all six long-running services. In the gateway run, Dana's answer-format preference appeared in her new conversation after restarting Copilot. Marcus received no matching notes and could not open Dana's conversation. The glossary card showed the gateway tool name, source file and owner. Copilot received the context-only gateway credential. The four Compose turns reported $0.000290 in model cost. The background memory extraction cost was unmeasured.
 
 A separate Compose run used local Auth and an empty provider key. A worker saved the held-payment confirmation in PostgreSQL. After restarting Copilot, Dana opened the same confirmation, approved it and saw exactly one $1,420.00 simulated payment with zero model calls. A repeated confirmation got 409. Reseeding cleared conversations, action receipts, checkpoints and handler memory. Both test projects used disposable PostgreSQL volumes.
+
+Dana's reported queue shortcut failure saved 11 completed tool steps and an OpenRouter connection error on the fourth model request. After a development stack restart, a replay in her original conversation returned two held payouts and six referrals in 21.3 seconds with one queue read, zero model calls and zero provider cost. The failed turn remains in the conversation history. The browser test exercises the shortcut, and the worker test drops a model connection after a successful tool read to check recovery, exhaustion and the call limit.
 
 `npm run build` passed. `npm run check` ran from a copy without `.env` using local Auth and scripted models. It passed 168 Python tests, 18 dashboard tests, five isolated service imports and 11 Playwright tests. Python coverage was 92.07% and dashboard statement coverage was 83.19%. The 11 optional Runtime PostgreSQL cases were skipped in this check. The separate Compose runs verified Copilot persistence and recovery on PostgreSQL.

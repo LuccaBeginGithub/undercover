@@ -33,7 +33,7 @@ def poll(turn: TurnContext, name: str, inputs: dict) -> dict:
 def needs_handler(turn: TurnContext) -> str:
     queue = turn.card("claim", "list_claims", {}, lambda: turn.read("list_claims", {}))
     if isinstance(queue, dict):
-        return "Open the Claims queue to see what needs review."
+        return "I could not load the [Claims queue](#queue). Try opening it directly."
     sections = {
         "waiting_for_sign_off": ("Payouts awaiting sign-off", []),
         "refer": ("Referred claims", []),

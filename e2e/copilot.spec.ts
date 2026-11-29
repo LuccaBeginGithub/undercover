@@ -20,6 +20,12 @@ test("shows live cards, formats answers, and keeps a confirmation after reload",
   await page.getByRole("button", { name: "Start review", exact: true }).click();
   await expect(page.getByText("Payment held for sign-off")).toBeVisible();
 
+  await sidebar.getByRole("button", { name: "What needs me today?" }).click();
+  await expect(sidebar.getByText("Payouts awaiting sign-off")).toBeVisible();
+  await expect(sidebar.getByRole("link", { name: "CLM-1010" })).toBeVisible();
+  await expect(sidebar.getByText("list_claims", { exact: true })).toBeVisible();
+  await sidebar.getByRole("button", { name: "New chat" }).click();
+
   await ask(page, "Read CLM-1001");
   await expect(sidebar.getByText(/^Working ·/)).toBeVisible();
   await expect(sidebar.getByRole("table")).toBeVisible();
