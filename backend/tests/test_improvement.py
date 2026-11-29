@@ -173,6 +173,7 @@ def test_workspace_reads_require_a_handler_and_show_the_open_round(client):
     history = "/api/improvement/history"
     assert client.get(overview).json()["round"] is None
     assert client.get(overview).json()["current"]["id"] == 1
+    assert client.get(overview).json()["approval_limit_cents"] == 100_000
     assert client.get("/api/improvement/recipes").json()["current"] == 1
     open_round(client)
     client.post(ROUND + "/change", json=change()).raise_for_status()

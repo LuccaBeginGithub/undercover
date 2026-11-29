@@ -68,6 +68,7 @@ test("pays an approval through the agent and shows progress", async ({
   ).toBeVisible();
   await expect(page.getByText("Memory search", { exact: true })).toBeVisible();
   await expect(page.getByText("Memory save", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Account menu" }).click();
   await page.getByRole("link", { name: "Settings" }).click();
   await page.getByLabel("Color theme").selectOption("dark");
   await page.goto("/#claims/CLM-1001");

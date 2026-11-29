@@ -1,6 +1,8 @@
 export interface Version {
   id: number;
   reason: string;
+  parent?: number | null;
+  proposed_by?: string | null;
   approved_by: string | null;
   approved_at: string | null;
   diff: string;

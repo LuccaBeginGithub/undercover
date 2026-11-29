@@ -16,6 +16,7 @@ export type Outcome = keyof typeof outcomes;
 
 export interface QueueRow {
   claim_id: string;
+  summary: string;
   customer_name: string;
   claim_type: string;
   submitted_on: string;
@@ -29,7 +30,6 @@ export interface Claim extends Omit<
   "customer_name" | "decision_outcome" | "payout"
 > {
   evaluation_copy: boolean;
-  summary: string;
   story: string;
   incident_date: string;
   incident_location: string;
@@ -134,3 +134,15 @@ export const date = (value: string) =>
     year: "numeric",
     timeZone: "UTC",
   }).format(new Date(value));
+
+const utcDateTime = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  second: "2-digit",
+  timeZone: "UTC",
+  timeZoneName: "short",
+});
+export const dateTime = (value: string) => utcDateTime.format(new Date(value));

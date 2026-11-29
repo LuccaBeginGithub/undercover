@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Diff } from "./Configuration";
 import { cost } from "./runs";
 import { Badge } from "./Shared";
@@ -111,7 +112,13 @@ export function RoundStatus({ round }: { readonly round: Round }) {
   );
 }
 
-export function RoundDetails({ round }: { readonly round: Round }) {
+export function RoundDetails({
+  round,
+  children,
+}: {
+  readonly round: Round;
+  readonly children?: ReactNode;
+}) {
   return (
     <div className="round-details">
       <p>
@@ -131,7 +138,7 @@ export function RoundDetails({ round }: { readonly round: Round }) {
         <ScoreTable round={round} />
       </div>
       {round.proposal && (
-        <section>
+        <section className="round-proposal">
           <h3>Proposal</h3>
           <p>{round.proposal.args.reason}</p>
           {round.proposal.kind === "change" && (
@@ -142,6 +149,7 @@ export function RoundDetails({ round }: { readonly round: Round }) {
             </p>
           )}
           <Diff value={round.proposal.diff} />
+          {children}
         </section>
       )}
       {round.reviews.map((review, index) => (

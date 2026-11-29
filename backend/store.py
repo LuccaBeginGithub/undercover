@@ -419,7 +419,7 @@ def detail(db: Connection, claim_id: str) -> dict:
     return claim_detail(detail_row(db, claim_id))
 
 
-def queue(db: Connection) -> list[dict]:
+def queue(db: Connection, *, include_summary: bool = False) -> list[dict]:
     rows = db.execute(
         text("""
         SELECT c.id AS claim_id, c.status, c.evidence, d.outcome AS decision_outcome,
@@ -429,15 +429,17 @@ def queue(db: Connection) -> list[dict]:
         ORDER BY c.id
     """)
     ).mappings()
-    return [queue_entry(dict(row)) for row in rows]
+    return [queue_entry(dict(row), include_summary=include_summary) for row in rows]
 
 
-def queue_entry(row: dict) -> dict:
+def queue_entry(row: dict, *, include_summary: bool = False) -> dict:
     evidence = json.loads(row.pop("evidence"))
     row.update(
         {key: evidence[key] for key in ("claim_type", "submitted_on", "amount_claimed")}
     )
     row["customer_name"] = evidence["customer"]["name"]
+    if include_summary:
+        row["summary"] = evidence.get("summary", "")
     row["payout"] = float(row["payout"]) if row["payout"] is not None else None
     return row
 

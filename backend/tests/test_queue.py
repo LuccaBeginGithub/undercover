@@ -31,6 +31,9 @@ def test_seed_and_restart(tmp_path, monkeypatch):
         assert all(c["decision_outcome"] is None for c in claims)
         assert all(c["payout"] is None for c in claims)
         record = client.get("/api/claims/CLM-1001").json()
+        queue_record = next(row for row in claims if row["claim_id"] == "CLM-1001")
+        assert queue_record["summary"] == record["summary"] == seeds[0]["summary"]
+        assert {"story", "items", "documents"}.isdisjoint(queue_record)
         assert record["customer"]["name"] == "Maya Patel"
         assert record["customer"]["previous_claims"]
         assert record["policy"]["policy_id"] == "POL-2001"

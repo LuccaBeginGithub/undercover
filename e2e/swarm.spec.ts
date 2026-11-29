@@ -7,7 +7,7 @@ test("shows the saved dispatch with the requested concurrency and claim outcomes
 }) => {
   await page.goto("/");
   await signIn(page);
-  await page.getByLabel("Claim agents").fill("3");
+  await page.getByLabel("Claim agents at once").fill("3");
   const accepted = page.waitForResponse((response) =>
     response.url().endsWith("/api/dispatches"),
   );
@@ -18,8 +18,19 @@ test("shows the saved dispatch with the requested concurrency and claim outcomes
   await expect(panel.getByRole("status")).toContainText("Finished", {
     timeout: 30000,
   });
+  const dispatchTable = panel.getByRole("table");
   await expect(
-    panel.getByRole("link", { name: "CLM-1025", exact: true }),
+    dispatchTable.getByRole("link", { name: "CLM-1025", exact: true }),
+  ).toBeVisible();
+  await expect(panel.getByText("Use time", { exact: true })).toBeVisible();
+  for (const name of ["Started", "Work time", "Model cost"]) {
+    await expect(
+      dispatchTable.getByRole("columnheader", { name }),
+    ).toBeVisible();
+  }
+  const claims = page.getByRole("region", { name: "Claim list" });
+  await expect(
+    claims.getByRole("columnheader", { name: "Claim summary" }),
   ).toBeVisible();
   const response = await page.request.get("/api/dispatches/latest", {
     headers: handlerHeaders(page),
@@ -41,8 +52,12 @@ test("starts a held-out evaluation and opens its claim comparisons", async ({
     await page.request.get("/api/claims", { headers })
   ).json()) as unknown;
   await page.getByLabel("Dataset").selectOption("held_out");
-  await page.getByLabel("Five tiny claims").check();
-  await page.getByLabel("Claim agents").fill("5");
+  const count = page.getByLabel("Claim count");
+  await count.press("Space");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(count).toHaveValue("5");
+  await page.getByLabel("Claim agents at once").fill("5");
   const accepted = page.waitForResponse(
     (response) =>
       response.url().endsWith("/api/evaluations") &&

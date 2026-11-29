@@ -11,7 +11,7 @@ import {
 } from "./claims";
 import { Badge, Notice } from "./Shared";
 import { QueueRun } from "./QueueRun";
-import { maxConcurrency, startRun, validConcurrency, type Run } from "./runs";
+import type { Run } from "./runs";
 
 async function loadQueue() {
   const [claims, run] = await Promise.all([
@@ -21,74 +21,92 @@ async function loadQueue() {
   return { claims, run };
 }
 
-function QueueHeader({
-  data,
-  refresh,
+function ClaimList({
+  rows,
+  filter,
+  reset,
 }: {
-  readonly data: Awaited<ReturnType<typeof loadQueue>> | undefined;
-  readonly refresh: () => void;
+  readonly rows: QueueRow[];
+  readonly filter: Status | null;
+  readonly reset: () => void;
 }) {
-  const [starting, setStarting] = useState(false);
-  const [startError, setStartError] = useState("");
-  const [concurrency, setConcurrency] = useState("3");
-  const claims = data?.claims ?? [];
-  const running = data?.run?.status === "running" && !data.run.recoverable;
-  const available = claims.some((row) =>
-    ["waiting", "in_progress", "sent_back"].includes(row.status),
-  );
-  const count = Number(concurrency);
-  const canStart =
-    !starting && !running && available && validConcurrency(count);
-
-  async function dispatch() {
-    setStarting(true);
-    setStartError("");
-    try {
-      await startRun("dispatches", { concurrency: count });
-    } catch (error) {
-      setStartError(
-        error instanceof Error ? error.message : "Unable to start dispatch.",
-      );
-    } finally {
-      refresh();
-      setStarting(false);
-    }
-  }
-
   return (
-    <>
-      <header className="page-title">
-        <h1>Claims queue</h1>
-        {data && (
-          <form
-            className="queue-actions"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (canStart) void dispatch();
-            }}
-          >
-            <span className="counter">{claims.length} claims</span>
-            <label htmlFor="dispatch-concurrency">Claim agents</label>
-            <input
-              id="dispatch-concurrency"
-              type="number"
-              min="1"
-              max={maxConcurrency}
-              required
-              value={concurrency}
-              disabled={starting || running}
-              onChange={(event) => {
-                setConcurrency(event.target.value);
-              }}
-            />
-            <button type="submit" className="primary" disabled={!canStart}>
-              {starting || running ? "Dispatch running…" : "Start dispatch"}
-            </button>
-          </form>
+    <section className="panel table-panel" aria-labelledby="claim-list">
+      <div className="panel-heading">
+        <h2 id="claim-list">
+          {filter ? statuses[filter] + " claims" : "Claim list"}
+        </h2>
+        {filter && (
+          <button className="text-button" onClick={reset}>
+            Show all claims
+          </button>
         )}
-      </header>
-      {startError && <Notice message={startError} />}
-    </>
+      </div>
+      {rows.length ? (
+        <div className="table-scroll" role="region" aria-label="Claims">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Claim</th>
+                <th scope="col">Customer</th>
+                <th scope="col" className="claim-summary">
+                  Claim summary
+                </th>
+                <th scope="col">Submitted</th>
+                <th scope="col" className="amount">
+                  Requested
+                </th>
+                <th scope="col">Decision</th>
+                <th scope="col" className="amount">
+                  Payout
+                </th>
+                <th scope="col">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.claim_id}>
+                  <th scope="row">
+                    <a className="identifier" href={"#claims/" + row.claim_id}>
+                      {row.claim_id}
+                    </a>
+                  </th>
+                  <td>{row.customer_name}</td>
+                  <td className="claim-summary">
+                    {row.summary || "—"}
+                    <small>{label(row.claim_type)}</small>
+                  </td>
+                  <td>
+                    <time dateTime={row.submitted_on}>
+                      {date(row.submitted_on)}
+                    </time>
+                  </td>
+                  <td className="numeric">{money(row.amount_claimed)}</td>
+                  <td>
+                    <Badge
+                      tone={row.decision_outcome ?? "no_decision"}
+                      text={
+                        row.decision_outcome
+                          ? outcomes[row.decision_outcome]
+                          : "No decision"
+                      }
+                    />
+                  </td>
+                  <td className="numeric">
+                    {row.payout === null ? "—" : money(row.payout)}
+                  </td>
+                  <td>
+                    <Badge tone={row.status} text={statuses[row.status]} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="empty">No claims in this view.</p>
+      )}
+    </section>
   );
 }
 
@@ -98,13 +116,20 @@ export function Queue() {
   const claims = data?.claims ?? [];
   const rows = claims.filter((row) => !filter || row.status === filter);
   return (
-    <>
-      <QueueHeader data={data} refresh={refresh} />
+    <div className="stack dashboard-page queue-page">
+      <header className="page-title">
+        <h1>Claims queue</h1>
+        {data && <span className="count-pill">{claims.length} claims</span>}
+      </header>
       {error && <Notice message={error} retry={refresh} />}
       {!data && !error && <p role="status">Loading queue…</p>}
       {data && (
         <>
-          <div className="metrics" aria-label="Filter claims by status">
+          <div
+            className="metrics"
+            role="group"
+            aria-label="Filter claims by status"
+          >
             {(Object.keys(statuses) as Status[]).map((status) => (
               <button
                 key={status}
@@ -116,86 +141,31 @@ export function Queue() {
                 }}
               >
                 <span>
-                  <i className="dot" />
+                  <i className="dot" aria-hidden="true" />
                   {statuses[status]}
                 </span>
                 <strong>
-                  {claims.filter((c) => c.status === status).length}
+                  {claims.filter((row) => row.status === status).length}
                 </strong>
               </button>
             ))}
           </div>
-          {data.run && <QueueRun run={data.run} />}
-          <section className="panel queue">
-            <div className="section-head">
-              <h2>{filter ? statuses[filter] + " claims" : "All claims"}</h2>
-              {filter && (
-                <button
-                  className="text-button"
-                  onClick={() => {
-                    setFilter(null);
-                  }}
-                >
-                  Show all claims
-                </button>
-              )}
-            </div>
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Claim</th>
-                    <th>Customer</th>
-                    <th>Claim type</th>
-                    <th>Submitted</th>
-                    <th className="amount">Requested</th>
-                    <th>Decision</th>
-                    <th className="amount">Payout</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((row) => (
-                    <tr key={row.claim_id}>
-                      <td>
-                        <a
-                          className="identifier"
-                          href={"#claims/" + row.claim_id}
-                        >
-                          {row.claim_id}
-                        </a>
-                      </td>
-                      <td>{row.customer_name}</td>
-                      <td>{label(row.claim_type)}</td>
-                      <td>{date(row.submitted_on)}</td>
-                      <td className="amount numeric">
-                        {money(row.amount_claimed)}
-                      </td>
-                      <td>
-                        <Badge
-                          tone={row.decision_outcome ?? "no_decision"}
-                          text={
-                            row.decision_outcome
-                              ? outcomes[row.decision_outcome]
-                              : "No decision"
-                          }
-                        />
-                      </td>
-                      <td className="amount numeric">
-                        {row.payout === null ? "—" : money(row.payout)}
-                      </td>
-                      <td>
-                        <Badge tone={row.status} text={statuses[row.status]} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {!rows.length && <p className="empty">No claims in this view.</p>}
-          </section>
+          <QueueRun
+            run={data.run}
+            available={claims.some((row) =>
+              ["waiting", "in_progress", "sent_back"].includes(row.status),
+            )}
+            refresh={refresh}
+          />
+          <ClaimList
+            rows={rows}
+            filter={filter}
+            reset={() => {
+              setFilter(null);
+            }}
+          />
         </>
       )}
-    </>
+    </div>
   );
 }

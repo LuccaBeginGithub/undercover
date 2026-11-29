@@ -18,6 +18,7 @@ test("signs out, saves settings, and persists the theme", async ({ page }) => {
   await page.reload();
   await expect(page.getByLabel("Color theme")).toHaveValue("dark");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("button", { name: "Account menu" }).click();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(
     page.getByRole("heading", { name: "UnderCover sign-in" }),
@@ -31,23 +32,17 @@ test("signs out, saves settings, and persists the theme", async ({ page }) => {
 
 test("revises and approves a saved proposal", async ({ page }) => {
   test.setTimeout(150000);
-  const requests: string[] = [];
-  page.on("request", (request) => {
-    requests.push(new URL(request.url()).pathname);
-  });
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto("/#improvement");
   await signIn(page);
   await expect(
-    page.getByRole("heading", { name: "Agent Improvement" }),
+    page.getByRole("heading", { name: "Improvement" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Current configuration" }),
+    page.getByRole("heading", { name: "Versions tried" }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Start round" })).toBeEnabled();
-  expect(requests).not.toContain("/api/improvement/history");
-  expect(requests).not.toContain("/api/improvement/recipes");
   await page.getByRole("button", { name: "Start round" }).click();
   await page.getByRole("button", { name: "Confirm", exact: true }).click();
   await expect(page.getByText("Configuration awaiting approval")).toBeVisible({
@@ -75,32 +70,29 @@ test("revises and approves a saved proposal", async ({ page }) => {
   });
   await page.getByRole("button", { name: "Approve proposal" }).click();
   await page.getByRole("button", { name: "Confirm", exact: true }).click();
-  await expect(page.getByText("No round is open.")).toBeVisible();
-  await page.getByText("Configuration history", { exact: true }).click();
-  const version = page
-    .locator("details")
-    .filter({
-      has: page
-        .locator("summary > .version-summary")
-        .filter({ hasText: "Version 2" }),
-    })
-    .last();
-  await version.locator("summary").first().click();
   await expect(
-    version
-      .getByText("+Apply the policy wording and check all relevant receipts.", {
-        exact: true,
-      })
-      .filter({ visible: true }),
-  ).toBeVisible();
-  await expect(version.locator("summary").first()).toContainText("Rolled back");
-  await expect(version.getByText("Finished", { exact: true })).toBeVisible();
-  await expect(version.getByRole("table")).toBeVisible();
-  expect(requests).not.toContain("/api/improvement/recipes");
-  await page.getByText("Improver recipe history", { exact: true }).click();
+    page.getByRole("heading", { name: "Current round" }),
+  ).toBeHidden();
+  const versions = page.getByRole("region", { name: "Versions tried table" });
+  const version = versions
+    .getByRole("row")
+    .filter({ has: page.getByRole("button", { name: "Version 2" }) });
+  await expect(version).toContainText("Rolled back");
+  await version.getByRole("button").click();
   await expect(
-    page.getByText("Recipe 2 · Current", { exact: true }),
+    versions.getByText(
+      "+Apply the policy wording and check all relevant receipts.",
+      { exact: true },
+    ),
   ).toBeVisible();
+  const past = page.getByRole("region", { name: "Past rounds" });
+  await expect(past.getByText("Finished", { exact: true })).toBeVisible();
+  await past.getByRole("button").click();
+  await expect(past.getByRole("table")).toHaveCount(2);
+  const recipe = page
+    .getByRole("row")
+    .filter({ has: page.getByRole("button", { name: "Recipe 2" }) });
+  await expect(recipe).toContainText("Current");
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
     .toBe(390);

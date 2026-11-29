@@ -1,9 +1,10 @@
 import { useCallback, useState } from "react";
 import { api, useResource } from "./api";
-import { date, label, money, outcomes, type Outcome } from "./claims";
+import { dateTime, label, money, outcomes, type Outcome } from "./claims";
 import {
   cost,
   maxConcurrency,
+  runTone,
   seconds,
   startRun,
   validConcurrency,
@@ -18,7 +19,6 @@ interface Evaluation extends Omit<Run, "items"> {
   tiny: boolean;
   model: string;
   reasoning_effort: string;
-  started_at: string;
   version?: number;
   judge_cost?: number;
   judge_models?: string[];
@@ -89,8 +89,11 @@ function EvaluationForm({
     }
   }
   return (
-    <section className="panel">
-      <h2>Start an evaluation</h2>
+    <section
+      className="panel evaluation-panel"
+      aria-labelledby="evaluation-form-heading"
+    >
+      <h2 id="evaluation-form-heading">Start an evaluation</h2>
       <form
         className="evaluation-form"
         onSubmit={(event) => {
@@ -101,6 +104,7 @@ function EvaluationForm({
         <div className="field">
           <label htmlFor="dataset">Dataset</label>
           <select
+            className="field-control"
             id="dataset"
             value={dataset}
             onChange={(event) => {
@@ -113,20 +117,25 @@ function EvaluationForm({
             <option value="held_out">Held-out set</option>
           </select>
         </div>
-        <label>
-          <input
-            type="checkbox"
-            checked={tiny}
+        <div className="field">
+          <label htmlFor="evaluation-count">Claim count</label>
+          <select
+            id="evaluation-count"
+            className="field-control"
+            value={tiny ? "5" : "25"}
             onChange={(event) => {
-              setTiny(event.target.checked);
+              setTiny(event.target.value === "5");
             }}
-          />{" "}
-          Five tiny claims
-        </label>
+          >
+            <option value="25">25 claims · Full set</option>
+            <option value="5">5 claims · Tiny set</option>
+          </select>
+        </div>
         <div className="field count-field">
-          <label htmlFor="eval-concurrency">Claim agents</label>
+          <label htmlFor="eval-concurrency">Claim agents at once</label>
           <input
             id="eval-concurrency"
+            className="field-control"
             type="number"
             min="1"
             max={maxConcurrency}
@@ -151,33 +160,95 @@ function yesNo(value?: number | null) {
   return value >= 0.5 ? "Yes" : "No";
 }
 
-const statusTone = {
-  running: "in_progress",
-  finished: "decided",
-  stopped: "needs_handler",
-} as const;
-
 function ScoreCells({ run }: { readonly run: Evaluation }) {
   const score = run.scores;
   return (
     <>
-      <td className="numeric">{percent(score.decision_accuracy)}</td>
-      <td className="numeric">{percent(score.accuracy)}</td>
-      <td className="numeric">{score.grade?.toFixed(2) ?? "—"}</td>
-      <td className="numeric">{cost(run.judge_cost ?? 0)}</td>
-      <td className="numeric">{money(score.cost_of_mistakes)}</td>
-      <td className="numeric">{percent(score.straight_through)}</td>
-      <td className="numeric">{cost(score.cost_per_claim)}</td>
-      <td className="numeric">{seconds(score.seconds_per_claim)}</td>
+      <td>
+        <strong className="table-number">{percent(score.accuracy)}</strong>
+        <small>{percent(score.decision_accuracy)} decision accuracy</small>
+      </td>
+      <td>
+        <strong className="table-number">
+          {percent(score.straight_through)}
+        </strong>
+        <small>{money(score.cost_of_mistakes)} mistake cost</small>
+      </td>
+      <td>
+        <strong className="table-number">
+          {score.grade?.toFixed(2) ?? "—"}
+        </strong>
+        <small>{cost(run.judge_cost ?? 0)} judge cost</small>
+      </td>
+      <td>
+        <strong className="table-number">{cost(score.cost_per_claim)}</strong>
+        <small>{seconds(score.seconds_per_claim)} per claim</small>
+      </td>
       <td className="numeric">{seconds(run.seconds)}</td>
     </>
+  );
+}
+
+function EvaluationHistory({ runs }: { readonly runs: Evaluation[] }) {
+  return (
+    <section className="panel table-panel" aria-labelledby="evaluation-history">
+      <div className="panel-heading">
+        <h2 id="evaluation-history">Evaluation history</h2>
+      </div>
+      {!runs.length ? (
+        <p className="empty">No evaluations yet.</p>
+      ) : (
+        <div
+          className="table-scroll"
+          role="region"
+          aria-label="Evaluation results"
+        >
+          <table className="data-table score-table">
+            <thead>
+              <tr>
+                <th scope="col">Evaluation</th>
+                <th scope="col">Status</th>
+                <th scope="col">Accuracy</th>
+                <th scope="col">Straight-through</th>
+                <th scope="col">Average grade</th>
+                <th scope="col">Model cost per claim</th>
+                <th scope="col" className="amount">
+                  Use time
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {runs.map((run) => (
+                <tr key={run.id}>
+                  <th scope="row">
+                    <a href={"#scoreboard/" + run.id}>{evaluationName(run)}</a>
+                    <small>
+                      <time dateTime={run.started_at}>
+                        {dateTime(run.started_at)}
+                      </time>
+                    </small>
+                  </th>
+                  <td>
+                    <Badge
+                      text={label(run.status)}
+                      tone={runTone[run.status]}
+                    />
+                  </td>
+                  <ScoreCells run={run} />
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }
 
 export function Scoreboard() {
   const { data, error, refresh } = useResource(loadEvaluations, 2000);
   return (
-    <div className="stack">
+    <div className="stack dashboard-page">
       <header className="page-title">
         <div>
           <h1>Scoreboard</h1>
@@ -194,45 +265,8 @@ export function Scoreboard() {
         refresh={refresh}
       />
       {error && <Notice message={error} retry={refresh} />}
-      {data?.length === 0 && <p>No evaluations yet.</p>}
-      {!!data?.length && (
-        <section className="panel table-scroll score-table">
-          <table>
-            <thead>
-              <tr>
-                <th>Evaluation</th>
-                <th>Status</th>
-                <th className="numeric">Decision accuracy</th>
-                <th className="numeric">Accuracy</th>
-                <th className="numeric">Average grade</th>
-                <th className="numeric">Judge cost</th>
-                <th className="numeric">Mistake cost</th>
-                <th className="numeric">Straight-through rate</th>
-                <th className="numeric">Model cost per claim</th>
-                <th className="numeric">Time per claim</th>
-                <th className="numeric">Run time</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.map((run) => (
-                <tr key={run.id}>
-                  <th scope="row">
-                    <a href={"#scoreboard/" + run.id}>{evaluationName(run)}</a>
-                    <div>{date(run.started_at)}</div>
-                  </th>
-                  <td>
-                    <Badge
-                      text={label(run.status)}
-                      tone={statusTone[run.status]}
-                    />
-                  </td>
-                  <ScoreCells run={run} />
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-      )}
+      {!data && !error && <p role="status">Loading evaluations…</p>}
+      {data && <EvaluationHistory runs={data} />}
     </div>
   );
 }
@@ -244,7 +278,7 @@ export function EvaluationPage({ id }: { readonly id: string }) {
   );
   const { data, error, refresh } = useResource(load, 2000);
   return (
-    <div className="stack">
+    <div className="stack dashboard-page">
       <a className="back" href="#scoreboard">
         ← Scoreboard
       </a>
@@ -258,12 +292,16 @@ export function EvaluationPage({ id }: { readonly id: string }) {
 function EvaluationResults({ run }: { readonly run: EvaluationDetail }) {
   return (
     <>
-      <h1>{evaluationName(run)}</h1>
-      <p>
-        {label(run.status)} · {run.concurrency} agents · {run.model} ·{" "}
-        {run.reasoning_effort} reasoning
-        {run.version ? ` · Version ${String(run.version)}` : ""}
-      </p>
+      <header className="page-title">
+        <div>
+          <h1>{evaluationName(run)}</h1>
+          <p>
+            {label(run.status)} · {run.concurrency} agents · {run.model} ·{" "}
+            {run.reasoning_effort} reasoning
+            {run.version ? ` · Version ${String(run.version)}` : ""}
+          </p>
+        </div>
+      </header>
       {!!run.judge_models?.length && (
         <p>Explanation judge · {run.judge_models.join(", ")}</p>
       )}
@@ -271,56 +309,72 @@ function EvaluationResults({ run }: { readonly run: EvaluationDetail }) {
       {run.missing_usage > 0 && (
         <p>Cost unavailable for {run.missing_usage} model replies.</p>
       )}
-      <section className="panel table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>Claim</th>
-              <th>Handler decision</th>
-              <th>Agent decision</th>
-              <th>Result</th>
-              <th>Agent reason</th>
-              <th className="numeric">Grade</th>
-              <th>Same grounds</th>
-              <th>Same section</th>
-              <th className="numeric">Model cost</th>
-              <th className="numeric">Work time</th>
-            </tr>
-          </thead>
-          <tbody>
-            {run.items.map((item) => (
-              <tr key={item.claim_id}>
-                <th scope="row">
-                  <a href={"#claims/" + item.claim_id}>{item.source_id}</a>
-                </th>
-                <td>
-                  {outcomes[item.handler_outcome]} ·{" "}
-                  {money(item.handler_payout)}
-                  {item.handler_reason && (
-                    <div>
-                      {item.handler_reason} · {item.handler_reference}
-                    </div>
-                  )}
-                </td>
-                <td>
-                  {item.outcome ? outcomes[item.agent_outcome] : "No decision"}{" "}
-                  · {money(item.payout)}
-                </td>
-                <td>
-                  <strong className={item.match ? undefined : "score-miss"}>
-                    {item.match ? "Match" : "Miss"}
-                  </strong>
-                </td>
-                <td>{item.reason ?? "—"}</td>
-                <td className="numeric">{item.letter ?? "Not graded"}</td>
-                <td>{yesNo(item.same_grounds)}</td>
-                <td>{yesNo(item.same_section)}</td>
-                <td className="numeric">{cost(item.cost)}</td>
-                <td className="numeric">{seconds(item.seconds)}</td>
+      <section
+        className="panel table-panel"
+        aria-labelledby="claim-comparisons"
+      >
+        <div className="panel-heading">
+          <h2 id="claim-comparisons">Claim comparisons</h2>
+        </div>
+        <div
+          className="table-scroll"
+          role="region"
+          aria-label="Claim comparisons table"
+        >
+          <table className="data-table comparison-table">
+            <thead>
+              <tr>
+                <th>Claim</th>
+                <th>Handler decision</th>
+                <th>Agent decision</th>
+                <th>Result</th>
+                <th>Agent reason</th>
+                <th className="numeric">Grade</th>
+                <th>Same grounds</th>
+                <th>Same section</th>
+                <th className="numeric">Model cost</th>
+                <th className="numeric">Work time</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {run.items.map((item) => (
+                <tr key={item.claim_id}>
+                  <th scope="row">
+                    <a href={"#claims/" + item.claim_id}>{item.source_id}</a>
+                  </th>
+                  <td>
+                    <strong>
+                      {outcomes[item.handler_outcome]} ·{" "}
+                      {money(item.handler_payout)}
+                    </strong>
+                    {item.handler_reason && (
+                      <small className="comparison-reason">
+                        {item.handler_reason} · {item.handler_reference}
+                      </small>
+                    )}
+                  </td>
+                  <td>
+                    {item.outcome
+                      ? outcomes[item.agent_outcome]
+                      : "No decision"}{" "}
+                    · {money(item.payout)}
+                  </td>
+                  <td>
+                    <strong className={item.match ? undefined : "score-miss"}>
+                      {item.match ? "Match" : "Miss"}
+                    </strong>
+                  </td>
+                  <td className="comparison-reason">{item.reason ?? "—"}</td>
+                  <td className="numeric">{item.letter ?? "Not graded"}</td>
+                  <td>{yesNo(item.same_grounds)}</td>
+                  <td>{yesNo(item.same_section)}</td>
+                  <td className="numeric">{cost(item.cost)}</td>
+                  <td className="numeric">{seconds(item.seconds)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </section>
     </>
   );

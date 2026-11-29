@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { Fragment, useId, useState, type ReactNode } from "react";
 import { api, useResource } from "./api";
+import { dateTime } from "./claims";
 import { VersionDetails, type Version } from "./Configuration";
 import {
   RoundDetails,
@@ -7,152 +8,259 @@ import {
   VerdictLabel,
   type Round,
 } from "./ImprovementRound";
-import { Notice } from "./Shared";
+import { cost } from "./runs";
+import { Badge, Notice } from "./Shared";
 
 interface History {
   versions: Version[];
   rounds: Round[];
 }
 
-const loadVersions = () => api<History>("improvement/history");
+const loadHistory = () => api<History>("improvement/history");
 const loadRecipes = () =>
   api<{ current: number; versions: Version[] }>("improvement/recipes");
 
-function SavedRound({
-  round,
-  expanded = false,
-}: {
-  readonly round: Round;
-  readonly expanded?: boolean;
-}) {
-  return (
-    <details open={expanded || undefined}>
-      <summary>
-        {new Date(round.started_at).toLocaleString()} ·{" "}
-        <RoundStatus round={round} />
-      </summary>
-      <RoundDetails round={round} />
-    </details>
-  );
+interface HistoryRow {
+  id: string;
+  title: string;
+  marker?: ReactNode;
+  cells: ReactNode[];
+  details: () => ReactNode;
 }
 
-function VersionHistory({
-  current,
-  revision,
+function HistoryTable({
+  name,
+  columns,
+  rows,
 }: {
-  readonly current?: number;
-  readonly revision: string;
+  readonly name: string;
+  readonly columns: string[];
+  readonly rows: HistoryRow[];
 }) {
-  const { data, error, refresh } = useResource(loadVersions, 0, revision);
-  const roundsByCandidate = new Map<number | null, Round[]>();
-  for (const round of data?.rounds ?? []) {
-    const group = roundsByCandidate.get(round.candidate) ?? [];
-    group.push(round);
-    roundsByCandidate.set(round.candidate, group);
-  }
-  const otherRounds = roundsByCandidate.get(null) ?? [];
+  const prefix = useId();
+  const [expanded, setExpanded] = useState("");
   return (
-    <div className="history-content">
-      {error && <Notice message={error} retry={refresh} />}
-      {!data && !error && <p role="status">Loading configuration history…</p>}
-      {data?.versions.map((version) => {
-        const rounds = roundsByCandidate.get(version.id) ?? [];
-        const verdict = rounds[0]?.verdict;
-        const accuracy = version.held_out?.accuracy;
-        return (
-          <details key={version.id}>
-            <summary>
-              <span className="version-summary">
-                <span>
-                  Version {version.id}
-                  {version.id === current && " · Current"}
-                </span>
-                {verdict && (
-                  <span>
-                    <VerdictLabel verdict={verdict} />
-                  </span>
-                )}
-                {accuracy !== undefined && (
-                  <span className="version-scores">
-                    {(accuracy * 100).toFixed(1)}% held-out accuracy · Grade{" "}
-                    {version.held_out?.grade?.toFixed(2) ?? "unavailable"}
-                  </span>
-                )}
-              </span>
-            </summary>
-            <VersionDetails version={version} />
-            {rounds.map((round) => (
-              <SavedRound key={round.id} round={round} expanded />
+    <div className="table-scroll" role="region" aria-label={name}>
+      <table className="data-table history-table">
+        <thead>
+          <tr>
+            {columns.map((column) => (
+              <th scope="col" key={column}>
+                {column}
+              </th>
             ))}
-          </details>
-        );
-      })}
-      {otherRounds.length > 0 && (
-        <section aria-labelledby="rounds-without-candidate">
-          <h3 id="rounds-without-candidate">Rounds without a candidate</h3>
-          {otherRounds.map((round) => (
-            <SavedRound key={round.id} round={round} />
-          ))}
-        </section>
-      )}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ id, title, marker, cells, details }) => {
+            const open = expanded === id;
+            return (
+              <Fragment key={id}>
+                <tr>
+                  <th scope="row">
+                    <div className="history-label">
+                      <button
+                        type="button"
+                        className="table-link"
+                        aria-expanded={open}
+                        aria-controls={prefix + id}
+                        onClick={() => {
+                          setExpanded(open ? "" : id);
+                        }}
+                      >
+                        {title}
+                      </button>
+                      {marker}
+                    </div>
+                  </th>
+                  {cells.map((cell, index) => (
+                    <td key={columns[index + 1]}>{cell}</td>
+                  ))}
+                </tr>
+                <tr className="history-detail" hidden={!open}>
+                  <td colSpan={columns.length} id={prefix + id}>
+                    {open && details()}
+                  </td>
+                </tr>
+              </Fragment>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }
 
-function RecipeHistory({ revision }: { readonly revision: string }) {
-  const { data, error, refresh } = useResource(loadRecipes, 0, revision);
+function VersionsTried({
+  history,
+  current,
+}: {
+  readonly history: History;
+  readonly current: number;
+}) {
+  const candidates = new Map(
+    history.rounds.flatMap((round) =>
+      round.candidate === null ? [] : [[round.candidate, round]],
+    ),
+  );
+  const versions = history.versions.filter(
+    (version) =>
+      version.held_out?.accuracy !== undefined || candidates.has(version.id),
+  );
+  if (!versions.length)
+    return (
+      <p className="empty">No version tried yet. Start a round to try one.</p>
+    );
+
   return (
-    <div className="history-content">
-      {error && <Notice message={error} retry={refresh} />}
-      {!data && !error && <p role="status">Loading recipe history…</p>}
-      {data?.versions.map((version) => (
-        <details key={version.id}>
-          <summary>
-            Recipe {version.id}
-            {version.id === data.current && " · Current"}
-          </summary>
-          <VersionDetails version={version} />
-        </details>
-      ))}
-    </div>
+    <HistoryTable
+      name="Versions tried table"
+      columns={[
+        "Version",
+        "What changed",
+        "Held-out accuracy",
+        "Grade",
+        "Verdict",
+      ]}
+      rows={versions.map((version) => {
+        const verdict = candidates.get(version.id)?.verdict;
+        const accuracy = version.held_out?.accuracy;
+        return {
+          id: String(version.id),
+          title: "Version " + String(version.id),
+          marker: version.id === current && (
+            <Badge tone="in_progress" text="Current" />
+          ),
+          cells: [
+            <span className="wrap-cell">{version.reason}</span>,
+            accuracy === undefined ? "—" : (accuracy * 100).toFixed(1) + "%",
+            version.held_out?.grade?.toFixed(2) ?? "—",
+            verdict ? <VerdictLabel verdict={verdict} /> : "—",
+          ],
+          details: () => <VersionDetails version={version} />,
+        };
+      })}
+    />
+  );
+}
+
+function SavedRounds({ rounds }: { readonly rounds: Round[] }) {
+  return (
+    <HistoryTable
+      name="Past rounds"
+      columns={["Started", "Status", "Candidate", "Spent", "Verdict"]}
+      rows={rounds.map((round) => ({
+        id: round.id,
+        title: dateTime(round.started_at),
+        cells: [
+          <RoundStatus round={round} />,
+          round.candidate ? "Version " + String(round.candidate) : "—",
+          <span className="table-number">{cost(round.cost)}</span>,
+          round.verdict ? <VerdictLabel verdict={round.verdict} /> : "—",
+        ],
+        details: () => <RoundDetails round={round} />,
+      }))}
+    />
   );
 }
 
 export function ImprovementHistory({
   current,
   revision,
-  showVersions,
+  round,
+  controls,
 }: {
-  readonly current?: number;
+  readonly current: number;
   readonly revision: string;
-  readonly showVersions: boolean;
+  readonly round?: ReactNode;
+  readonly controls?: ReactNode;
 }) {
-  const [versionsOpen, setVersionsOpen] = useState(showVersions);
-  const [recipesOpen, setRecipesOpen] = useState(false);
+  const { data, error, refresh } = useResource(loadHistory, 0, revision);
   return (
     <>
-      <details
-        className="panel history-panel"
-        open={versionsOpen}
-        onToggle={(event) => {
-          setVersionsOpen(event.currentTarget.open);
-        }}
-      >
-        <summary>Configuration history</summary>
-        {versionsOpen && (
-          <VersionHistory current={current} revision={revision} />
+      <section className="panel table-panel" aria-labelledby="versions-tried">
+        <div className="panel-heading">
+          <h2 id="versions-tried">Versions tried</h2>
+        </div>
+        {error && <Notice message={error} retry={refresh} />}
+        {!data && !error && (
+          <p className="empty" role="status">
+            Loading versions…
+          </p>
         )}
-      </details>
-      <details
-        className="panel history-panel"
-        open={recipesOpen}
-        onToggle={(event) => {
-          setRecipesOpen(event.currentTarget.open);
-        }}
+        {data && <VersionsTried history={data} current={current} />}
+      </section>
+      <section
+        className="panel table-panel"
+        aria-labelledby="improvement-rounds"
       >
-        <summary>Improver recipe history</summary>
-        {recipesOpen && <RecipeHistory revision={revision} />}
-      </details>
+        <div className="panel-heading">
+          <h2 id="improvement-rounds">Rounds</h2>
+          {controls}
+        </div>
+        {round}
+        {data && data.rounds.length > 0 && <SavedRounds rounds={data.rounds} />}
+        {!round && data?.rounds.length === 0 && (
+          <p className="empty">
+            No rounds yet. A round evaluates the current claim agent and
+            proposes a change for a handler to review.
+          </p>
+        )}
+      </section>
     </>
+  );
+}
+
+export function Recipes({ revision }: { readonly revision: string }) {
+  const { data, error, refresh } = useResource(loadRecipes, 0, revision);
+  return (
+    <section
+      className="panel table-panel"
+      aria-labelledby="improvement-recipes"
+    >
+      <div className="panel-heading">
+        <div>
+          <h2 id="improvement-recipes">Recipes</h2>
+          <p className="muted">
+            The steps the improver follows in each round. A round may propose a
+            new recipe for the next.
+          </p>
+        </div>
+      </div>
+      {error && <Notice message={error} retry={refresh} />}
+      {!data && !error && (
+        <p className="empty" role="status">
+          Loading recipes…
+        </p>
+      )}
+      {data && (
+        <HistoryTable
+          name="Recipe versions"
+          columns={[
+            "Recipe",
+            "What changed",
+            "Reason",
+            "Proposed by",
+            "Approved by",
+          ]}
+          rows={data.versions.map((version) => ({
+            id: String(version.id),
+            title: "Recipe " + String(version.id),
+            marker: version.id === data.current && (
+              <Badge tone="in_progress" text="Current" />
+            ),
+            cells: [
+              version.parent
+                ? "Revision of recipe " + String(version.parent)
+                : "Initial recipe",
+              <span className="wrap-cell">{version.reason}</span>,
+              version.proposed_by ? "Improver" : "Claims team",
+              version.approved_by ?? "No approval required",
+            ],
+            details: () => <VersionDetails version={version} />,
+          }))}
+        />
+      )}
+    </section>
   );
 }

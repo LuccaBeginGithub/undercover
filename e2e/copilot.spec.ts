@@ -13,7 +13,7 @@ test("shows live cards, formats answers, and keeps a confirmation after reload",
   await page.goto("/#claims/CLM-1010");
   await signIn(page);
   const sidebar = page.getByRole("complementary", { name: "Copilot" });
-  await expect(sidebar.getByText("Hi, Dana")).toBeVisible();
+  await expect(sidebar.getByText("Hello, Dana.")).toBeVisible();
   await page.getByRole("button", { name: "Start review", exact: true }).click();
   await expect(page.getByText("Payment held for sign-off")).toBeVisible();
   await page.goto("/#claims/CLM-1011");
@@ -48,6 +48,18 @@ test("shows live cards, formats answers, and keeps a confirmation after reload",
   const card = sidebar.getByRole("region", { name: "Confirm payment" });
   await expect(card).toContainText("$1,160.00");
   await card.getByRole("button", { name: "Sign off and pay" }).click();
+  await expect(sidebar.getByText(/Signed off CLM-1010/)).toBeVisible();
+
+  await sidebar.getByRole("button", { name: "New chat" }).click();
+  await expect(sidebar.getByText("Hello, Dana.")).toBeVisible();
+  const history = sidebar.getByRole("button", { name: "Previous chats" });
+  await history.press("Enter");
+  const chat = sidebar.getByRole("button", { name: /Read CLM-1001/ });
+  await expect(chat).toBeVisible();
+  await chat.press("Escape");
+  await expect(chat).toBeHidden();
+  await history.click();
+  await chat.click();
   await expect(sidebar.getByText(/Signed off CLM-1010/)).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });

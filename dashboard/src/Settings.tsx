@@ -193,6 +193,7 @@ function Appearance() {
       <label>
         Color theme{" "}
         <select
+          className="field-control"
           value={theme}
           onChange={(event) => {
             const value = event.target.value;

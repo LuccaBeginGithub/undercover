@@ -6,6 +6,7 @@ export interface RunClaim {
   status: Status;
   outcome: Outcome | null;
   cents: number | null;
+  started_at: string | null;
   cost: number;
   seconds: number;
   reason: string | null;
@@ -17,6 +18,7 @@ export interface Run {
   recoverable?: boolean;
   stop_reason?: string | null;
   concurrency: number;
+  started_at: string;
   items: RunClaim[];
   outcomes: Record<Outcome, number>;
   cost: number;
@@ -31,6 +33,11 @@ export const validConcurrency = (value: number) =>
 
 export const seconds = (value: number) => value.toFixed(1) + " s";
 export const cost = (value: number) => "$" + value.toFixed(4);
+export const runTone = {
+  running: "in_progress",
+  finished: "decided",
+  stopped: "needs_handler",
+} as const;
 
 export function startRun(path: string, options: object) {
   return api<{ id: string }>(path, {

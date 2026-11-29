@@ -4,6 +4,7 @@ import { actionAuthorization } from "./auth";
 export interface ConversationSummary {
   id: string;
   title: string | null;
+  updated_at?: string;
 }
 
 export interface Confirmation {

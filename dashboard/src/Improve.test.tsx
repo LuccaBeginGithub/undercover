@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Improvement } from "./Improvement";
@@ -155,6 +156,9 @@ const configuration = {
 it("shows the proposed diff and records rejection and approval", async () => {
   const fetcher = vi.fn((url: string, options?: RequestInit) => {
     if (options?.method === "POST") return Promise.resolve(Response.json({}));
+    if (url.endsWith("/recipes")) {
+      return Promise.resolve(Response.json({ current: 1, versions: [] }));
+    }
     if (url.endsWith("/history")) {
       return Promise.resolve(
         Response.json({
@@ -176,15 +180,10 @@ it("shows the proposed diff and records rejection and approval", async () => {
   vi.stubGlobal("fetch", fetcher);
   render(<Improvement />);
   expect(await screen.findByText("Proposal", { exact: true })).toBeDefined();
-  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
-    "/api/improvement/overview",
-  ]);
-  fireEvent.click(screen.getByText("Configuration history"));
-  const version = await screen.findByText("Version 2", { exact: false });
-  expect(version).toBeDefined();
-  expect(
-    screen.getByText("80.0% held-out accuracy · Grade 2.20"),
-  ).toBeDefined();
+  expect(await screen.findByText("80.0%")).toBeDefined();
+  expect(screen.getByText("2.20")).toBeDefined();
+  const past = screen.getByRole("region", { name: "Past rounds" });
+  fireEvent.click(within(past).getByRole("button"));
   expect(
     screen.getByText("Accuracy improved.", { exact: false }),
   ).toBeDefined();
@@ -215,65 +214,101 @@ it("shows the proposed diff and records rejection and approval", async () => {
 it("shows empty history and reports a failed start", async () => {
   vi.stubGlobal(
     "fetch",
-    vi.fn((_url: string, init?: RequestInit) =>
-      Promise.resolve(
-        init?.method === "POST"
-          ? Response.json(
-              { detail: "A dispatch is already running." },
-              { status: 409 },
-            )
-          : Response.json({
-              current: configuration,
-              round: null,
-              enabled: true,
-            }),
-      ),
-    ),
+    vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST")
+        return Promise.resolve(
+          Response.json(
+            { detail: "A dispatch is already running." },
+            { status: 409 },
+          ),
+        );
+      if (url.endsWith("/history"))
+        return Promise.resolve(Response.json({ versions: [], rounds: [] }));
+      if (url.endsWith("/recipes"))
+        return Promise.resolve(Response.json({ current: 1, versions: [] }));
+      return Promise.resolve(
+        Response.json({
+          current: configuration,
+          round: null,
+          enabled: true,
+          approval_limit_cents: 100000,
+        }),
+      );
+    }),
   );
-  render(<Improvement />);
-  expect(await screen.findByText("No round is open.")).toBeDefined();
+  session.senior = false;
+  const view = render(<Improvement />);
+  expect(
+    await screen.findByText(/Only handlers who can sign off payouts over/),
+  ).toHaveProperty(
+    "textContent",
+    "Only handlers who can sign off payouts over $1,000.00 can start a round.",
+  );
+  expect(screen.queryByRole("button", { name: "Start round" })).toBeNull();
+  session.senior = true;
+  view.rerender(<Improvement />);
+  expect(await screen.findByText(/No rounds yet/)).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: "Start round" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
   expect(await screen.findByRole("alert")).toBeDefined();
   expect(screen.getByText("A dispatch is already running.")).toBeDefined();
 });
 
-it("loads each history independently and leaves the idle overview unpolled", async () => {
+it("loads history independently and leaves the idle overview unpolled", async () => {
   vi.useFakeTimers();
-  const fetcher = vi.fn((url: string) =>
-    Promise.resolve(
+  let firstRecipes = true;
+  const fetcher = vi.fn((url: string) => {
+    if (url.endsWith("/recipes")) {
+      if (firstRecipes) {
+        firstRecipes = false;
+        return Promise.resolve(
+          Response.json(
+            { detail: "Recipe history unavailable." },
+            { status: 503 },
+          ),
+        );
+      }
+      return Promise.resolve(
+        Response.json({
+          current: 1,
+          versions: [{ id: 1, recipe: "Read results." }],
+        }),
+      );
+    }
+    return Promise.resolve(
       Response.json(
-        url.endsWith("/recipes")
-          ? { current: 1, versions: [{ id: 1, recipe: "Read results." }] }
-          : { current: configuration, round: null, enabled: true },
+        url.endsWith("/history")
+          ? { versions: [], rounds: [] }
+          : {
+              current: configuration,
+              round: null,
+              enabled: true,
+              approval_limit_cents: 100000,
+            },
       ),
-    ),
-  );
+    );
+  });
   vi.stubGlobal("fetch", fetcher);
   render(<Improvement />);
   await act(async () => {
     await vi.advanceTimersByTimeAsync(5000);
   });
-  expect(screen.getByRole("button", { name: "Start round" })).toBeDefined();
-  expect(fetcher).toHaveBeenCalledTimes(1);
-  fetcher.mockResolvedValueOnce(
-    Response.json({ detail: "Recipe history unavailable." }, { status: 503 }),
-  );
-  fireEvent.click(screen.getByText("Improver recipe history"));
   await act(async () => {
     await vi.advanceTimersByTimeAsync(5000);
   });
+  expect(screen.getByRole("button", { name: "Start round" })).toBeDefined();
   expect(screen.getByRole("alert").textContent).toContain(
     "Recipe history unavailable.",
   );
-  expect(screen.getByRole("button", { name: "Start round" })).toBeDefined();
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await vi.advanceTimersByTimeAsync(0);
   });
-  expect(screen.getByText("Recipe 1 · Current")).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Recipe 1" }));
+  expect(screen.getByText("Read results.")).toBeDefined();
   expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
     "/api/improvement/overview",
+    "/api/improvement/history",
     "/api/improvement/recipes",
     "/api/improvement/recipes",
   ]);

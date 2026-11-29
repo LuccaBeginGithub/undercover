@@ -1,13 +1,18 @@
-import { useSyncExternalStore } from "react";
+import { lazy, Suspense, useSyncExternalStore } from "react";
 import { ClaimView } from "./ClaimView";
 import { Queue } from "./Queue";
 import { EvaluationPage, Scoreboard } from "./Scoreboard";
-import { Improvement } from "./Improvement";
-import { SettingsPage } from "./Settings";
-import { auth, useHandler } from "./auth";
+import { ConfigurationPage, Improvement } from "./Improvement";
+import { auth, useHandler, type SessionHandler } from "./auth";
 import { SignIn } from "./SignIn";
 import { CopilotSidebar } from "./CopilotSidebar";
+import { Icon } from "./Icon";
 import "./style.css";
+import "./workspace.css";
+
+const SettingsPage = lazy(() =>
+  import("./Settings").then(({ SettingsPage }) => ({ default: SettingsPage })),
+);
 
 function subscribe(change: () => void) {
   window.addEventListener("hashchange", change);
@@ -25,13 +30,16 @@ export function App() {
 }
 
 const pages = {
-  queue: { label: "Claims queue", render: () => <Queue /> },
+  queue: { label: "Queue", render: () => <Queue /> },
   scoreboard: { label: "Scoreboard", render: () => <Scoreboard /> },
   improvement: {
-    label: "Agent Improvement",
+    label: "Improvement",
     render: () => <Improvement />,
   },
-  settings: { label: "Settings", render: () => <SettingsPage /> },
+  configuration: {
+    label: "Configuration",
+    render: () => <ConfigurationPage />,
+  },
 };
 type PageName = keyof typeof pages;
 
@@ -41,15 +49,18 @@ function routePage(route: string) {
     return { key: "queue", content: <ClaimView key={id} id={id} /> };
   if (prefix === "scoreboard" && id)
     return { key: "scoreboard", content: <EvaluationPage key={id} id={id} /> };
-  if (prefix === "configuration" || prefix === "instructions")
+  if (prefix === "instructions")
     return {
-      key: "improvement",
+      key: "configuration",
+      content: <ConfigurationPage key="instructions" showInstructions />,
+    };
+  if (prefix === "settings")
+    return {
+      key: "settings",
       content: (
-        <Improvement
-          key={prefix}
-          showInstructions={prefix === "instructions"}
-          showVersions={prefix === "configuration"}
-        />
+        <Suspense fallback={<p role="status">Loading settings…</p>}>
+          <SettingsPage />
+        </Suspense>
       ),
     };
   const key = prefix as PageName;
@@ -67,10 +78,10 @@ function Workspace() {
       <div className="top">
         <div className="bar">
           <a className="brand" href="#queue">
-            <span className="brandmark" aria-hidden="true">
-              U
+            <span className="brandmark">
+              <Icon name="shield" />
             </span>
-            UnderCover
+            UnderCover <em>claims</em>
           </a>
           <nav aria-label="Workspace">
             {Object.entries(pages).map(([key, entry]) => (
@@ -83,16 +94,7 @@ function Workspace() {
               </a>
             ))}
           </nav>
-          <div className="session">
-            <span>{handler?.name}</span>
-            <button
-              onClick={() => {
-                void auth?.signOut({ scope: "local" });
-              }}
-            >
-              Sign out
-            </button>
-          </div>
+          {handler && <AccountMenu handler={handler} />}
         </div>
       </div>
       <div className="workspace">
@@ -102,5 +104,62 @@ function Workspace() {
         )}
       </div>
     </>
+  );
+}
+
+function AccountMenu({ handler }: { readonly handler: SessionHandler }) {
+  const initials = handler.name
+    .split(/\s+/)
+    .map((part) => part.charAt(0))
+    .slice(0, 2)
+    .join("");
+  return (
+    <div className="session">
+      <button
+        type="button"
+        className="account-trigger"
+        popoverTarget="account-menu"
+        aria-label="Account menu"
+      >
+        <span className="account-name">
+          <strong>{handler.name}</strong>
+          <small>
+            {handler.can_approve_over_limit
+              ? "Senior Claims Handler"
+              : "Claims Handler"}
+          </small>
+        </span>
+        <span className="avatar" aria-hidden="true">
+          {initials}
+        </span>
+        <Icon name="chevron" />
+      </button>
+      <div
+        id="account-menu"
+        className="floating-menu account-menu"
+        popover="auto"
+      >
+        <a
+          href="#settings"
+          onClick={(event) => {
+            event.currentTarget
+              .closest<HTMLElement>("[popover]")
+              ?.hidePopover();
+          }}
+        >
+          <Icon name="settings" /> Settings
+        </a>
+        <button
+          type="button"
+          popoverTarget="account-menu"
+          popoverTargetAction="hide"
+          onClick={() => {
+            void auth?.signOut({ scope: "local" });
+          }}
+        >
+          <Icon name="logout" /> Sign out
+        </button>
+      </div>
+    </div>
   );
 }

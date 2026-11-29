@@ -3,20 +3,33 @@ import { api, useResource } from "./api";
 import { useHandler } from "./auth";
 import { ChangeDialog } from "./ChangeDialog";
 import { CurrentConfiguration, type ClaimConfiguration } from "./Configuration";
-import { ImprovementHistory } from "./ImprovementHistory";
+import { ImprovementHistory, Recipes } from "./ImprovementHistory";
 import { RoundDetails, RoundStatus, type Round } from "./ImprovementRound";
 import { Notice } from "./Shared";
+import { dateTime, money } from "./claims";
+import { Icon } from "./Icon";
 
 interface Overview {
   current: ClaimConfiguration;
   round: Round | null;
   enabled: boolean;
+  approval_limit_cents?: number;
 }
 
 const load = () => api<Overview>("improvement/overview");
 const pollDelay = (value?: Overview) => (value?.round ? 1500 : 0);
 
 type Intent = "start" | "stop" | "approve" | "reject";
+
+function RoundPermission({ limit }: { readonly limit?: number }) {
+  const threshold =
+    limit === undefined ? "the approval limit" : money(limit / 100);
+  return (
+    <p className="permission-note">
+      Only handlers who can sign off payouts over {threshold} can start a round.
+    </p>
+  );
+}
 
 function useRoundAction(active: Round | undefined, refresh: () => void) {
   const [intent, setIntent] = useState<Intent>();
@@ -56,106 +69,98 @@ function useRoundAction(active: Round | undefined, refresh: () => void) {
   return { intent, setIntent, reason, setReason, busy, failure, act };
 }
 
-function RoundControls({
-  enabled,
-  active,
+function ProposalActions({
   setIntent,
 }: {
-  readonly enabled: boolean;
-  readonly active: Round | undefined;
   readonly setIntent: (intent: Intent) => void;
 }) {
-  const senior = useHandler()?.can_approve_over_limit;
-  if (!senior)
-    return (
-      <p>
-        A senior claims handler can start or stop a round and review proposals.
-      </p>
-    );
   return (
-    <div className="queue-actions">
-      {active ? (
-        <button
-          className="secondary"
-          onClick={() => {
-            setIntent("stop");
-          }}
-        >
-          Stop round
-        </button>
-      ) : (
-        <button
-          className="primary"
-          disabled={!enabled}
-          onClick={() => {
-            setIntent("start");
-          }}
-        >
-          Start round
-        </button>
-      )}
-      {active?.proposal && (
-        <>
-          <button
-            className="primary"
-            onClick={() => {
-              setIntent("approve");
-            }}
-          >
-            Approve proposal
-          </button>
-          <button
-            className="secondary"
-            onClick={() => {
-              setIntent("reject");
-            }}
-          >
-            Reject proposal
-          </button>
-        </>
-      )}
+    <div className="trial-actions">
+      <button
+        className="primary"
+        onClick={() => {
+          setIntent("approve");
+        }}
+      >
+        Approve proposal
+      </button>
+      <button
+        className="secondary"
+        onClick={() => {
+          setIntent("reject");
+        }}
+      >
+        Reject proposal
+      </button>
     </div>
   );
 }
 
-function RoundOverview({
+function ActiveRound({
+  round,
+  setIntent,
+}: {
+  readonly round: Round;
+  readonly setIntent: (intent: Intent) => void;
+}) {
+  const senior = useHandler()?.can_approve_over_limit;
+  return (
+    <div className="open-round">
+      <div className="section-head">
+        <div>
+          <h3>Current round</h3>
+          <time className="muted" dateTime={round.started_at}>
+            {dateTime(round.started_at)}
+          </time>
+        </div>
+        <div role="status">
+          <RoundStatus round={round} />
+        </div>
+      </div>
+      <RoundDetails round={round}>
+        {senior && round.status.startsWith("waiting_") && (
+          <ProposalActions setIntent={setIntent} />
+        )}
+      </RoundDetails>
+    </div>
+  );
+}
+
+function RoundControl({
   enabled,
   active,
   setIntent,
 }: {
   readonly enabled: boolean;
-  readonly active: Round | undefined;
+  readonly active: boolean;
   readonly setIntent: (intent: Intent) => void;
 }) {
-  return (
-    <section className="panel" aria-labelledby="current-round">
-      <h2 id="current-round">Improvement round</h2>
-      {active ? (
-        <p role="status">
-          <RoundStatus round={active} />
-        </p>
-      ) : (
-        <p>No round is open.</p>
-      )}
-      {!enabled && (
-        <p>
-          Improvement rounds require a model and judge with grading enabled.
-        </p>
-      )}
-      <RoundControls enabled={enabled} active={active} setIntent={setIntent} />
-      {active && <RoundDetails round={active} />}
-    </section>
+  return active ? (
+    <button
+      className="secondary"
+      onClick={() => {
+        setIntent("stop");
+      }}
+    >
+      Stop round
+    </button>
+  ) : (
+    <button
+      className="primary"
+      disabled={!enabled}
+      onClick={() => {
+        setIntent("start");
+      }}
+    >
+      Start round
+    </button>
   );
 }
 
-export function Improvement({
-  showInstructions = false,
-  showVersions = false,
-}: {
-  readonly showInstructions?: boolean;
-  readonly showVersions?: boolean;
-}) {
+export function Improvement() {
   const { data, error, refresh } = useResource(load, pollDelay);
+  const handler = useHandler();
+  const senior = handler?.can_approve_over_limit;
   const [revision, setRevision] = useState(0);
   const active = data?.round ?? undefined;
   const update = () => {
@@ -165,45 +170,83 @@ export function Improvement({
   const action = useRoundAction(active, update);
   const { setIntent, failure } = action;
   const message = failure || error;
-  const historyRevision = [
-    revision,
-    data?.current.id,
-    active?.id,
-    active?.status,
-    active?.progress,
-  ].join(":");
+  const historyRevision = [revision, data?.current.id, active?.id].join(":");
   return (
-    <div className="stack improvement">
+    <div className="stack dashboard-page improvement">
       <header className="page-title">
         <div>
-          <h1>Agent Improvement</h1>
-          <p>Review the claim agent’s configuration and proposed changes.</p>
+          <h1>Improvement</h1>
+          <p>Try and review changes that improve claim agent accuracy.</p>
         </div>
-        <button className="secondary" onClick={update}>
-          Refresh
+        <button
+          className="icon-button refresh-button"
+          type="button"
+          aria-label="Refresh improvement"
+          title="Refresh improvement"
+          onClick={update}
+        >
+          <Icon name="refresh" />
         </button>
       </header>
       {message && <Notice message={message} retry={update} />}
-      {!data && !error && <p role="status">Loading agent overview…</p>}
+      {!data && !message && <p role="status">Loading agent overview…</p>}
       {data && (
-        <div className="improvement-overview">
-          <CurrentConfiguration
-            value={data.current}
-            showInstructions={showInstructions}
+        <>
+          {!senior && <RoundPermission limit={data.approval_limit_cents} />}
+          {!data.enabled && (
+            <p className="permission-note">
+              Improvement rounds require a model and judge with grading enabled.
+            </p>
+          )}
+          <ImprovementHistory
+            current={data.current.id}
+            revision={historyRevision}
+            round={
+              active && <ActiveRound round={active} setIntent={setIntent} />
+            }
+            controls={
+              senior && (
+                <RoundControl
+                  enabled={data.enabled}
+                  active={Boolean(active)}
+                  setIntent={setIntent}
+                />
+              )
+            }
           />
-          <RoundOverview
-            enabled={data.enabled}
-            active={active}
-            setIntent={setIntent}
-          />
-        </div>
+          <Recipes revision={historyRevision} />
+        </>
       )}
-      <ImprovementHistory
-        current={data?.current.id}
-        revision={historyRevision}
-        showVersions={showVersions}
-      />
       <RoundDialog action={action} />
+    </div>
+  );
+}
+
+export function ConfigurationPage({
+  showInstructions = false,
+}: {
+  readonly showInstructions?: boolean;
+}) {
+  const { data, error, refresh } = useResource(load);
+  return (
+    <div className="stack dashboard-page">
+      <header className="page-title">
+        <div>
+          <h1>Configuration</h1>
+          <p>Review the active claim agent model and instructions.</p>
+        </div>
+      </header>
+      {error && <Notice message={error} retry={refresh} />}
+      {!data && !error && <p role="status">Loading configuration…</p>}
+      {data && (
+        <CurrentConfiguration
+          value={data.current}
+          showInstructions={showInstructions}
+        />
+      )}
+      <a className="text-link" href="#improvement">
+        See versions tried in Improvement <Icon name="arrow-right" />
+      </a>
     </div>
   );
 }
@@ -238,9 +281,12 @@ function RoundDialog({
         </label>
       ) : (
         <p>
-          {intent === "approve"
-            ? "The improver will resume with your approval."
-            : "This changes the work the improver can run."}
+          {intent === "approve" &&
+            "The improver will resume with your approval."}
+          {intent === "start" &&
+            "The improver will use the current configuration and Settings to evaluate and propose changes."}
+          {intent === "stop" &&
+            "The round and any evaluation it started will stop. Saved reviews and results will stay in the round history."}
         </p>
       )}
     </ChangeDialog>

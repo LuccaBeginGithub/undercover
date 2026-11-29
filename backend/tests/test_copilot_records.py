@@ -149,6 +149,7 @@ def test_customer_search_matches_names_and_ids(api):
     chosen = result["customer"]
     assert chosen["customer_id"] == "CUS-3001"
     assert "CLM-1001" in [row["claim_id"] for row in result["queue_claims"]]
+    assert all("summary" not in row for row in result["queue_claims"])
     assert (
         read(api, "get_policy", {"policy_id": "pol-2001"}).json()["policy_id"]
         == "POL-2001"

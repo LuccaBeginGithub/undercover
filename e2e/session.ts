@@ -12,7 +12,9 @@ export async function signIn(page: Page, email = "dana.whitfield") {
   const authorization = (await (await session).allHeaders()).authorization;
   expect(authorization).toMatch(/^Bearer /);
   handlerTokens.set(page, authorization);
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Account menu" }),
+  ).toBeVisible();
 }
 
 export function handlerHeaders(page: Page) {

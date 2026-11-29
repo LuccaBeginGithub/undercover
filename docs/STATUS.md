@@ -52,7 +52,7 @@ The claim tools can use the private MCP gateway via `UNDERCOVER_GATEWAY_URL`. Th
 
 Set `UNDERCOVER_CUSTOMER_MEMORY_ENABLED=1` with a PostgreSQL `DATABASE_URL` to enable customer memory. The agent queues a short summary and decision for background extraction and can search notes from the same customer's earlier claims. Evaluation copies and security referrals do not create memory. The application uses saved claim history for repeat-claim checks.
 
-Choose 1 to 25 claim agents and click **Start dispatch**. The run panel shows the work in submission order with outcomes, model cost and elapsed and claim working time. After a restart, start a new dispatch to resume eligible claims on their saved threads. Rate limits and timeouts get three tries in the same attempt. Work that exhausts these tries remains in progress. Other failed reviews get a fresh attempt. A second failed review goes to a handler.
+Choose 1 to 25 claim agents in the **Dispatch** card and click **Start dispatch**. The card shows when the run started, its total elapsed time and model cost, followed by the claim table in submission order. Each row shows the status, decision, payout, first start time, work time and model cost for that claim in the dispatch. Use the colored status tiles to filter the claim list, where each row includes the submitted claim summary. After a restart, start a new dispatch to resume eligible claims on their saved threads. Rate limits and timeouts get three tries in the same attempt. Work that exhausts these tries remains in progress. Other failed reviews get a fresh attempt. A second failed review goes to a handler.
 
 Open an approval waiting for sign-off, sign in as Dana Whitfield, and click **Sign off payment**. The backend records the sign-off and the exact simulated payment together, even when the worker is offline. The claim is immediately **Decided**. During database setup, previously signed unpaid approvals settle once under their original sign-off.
 
@@ -70,25 +70,27 @@ Use `uv run -m agent CLM-1001` to start or resume one named claim with the servi
 
 ## Scoreboard
 
-Choose the evaluation set or held-out set, the full set or its five tiny claims, then choose concurrency. Open a completed evaluation to see handler and agent outcomes, payouts, misses, reasons, cost and time. Evaluation copies have their own IDs. An approval that needs sign-off is scored on the amount the agent approved.
+Choose the evaluation or held-out dataset, a **Claim count** of 25 or 5, and how many claim agents to run at once. The evaluation history groups the saved metrics by accuracy, straight-through rate, grade, cost and time. Open a completed evaluation to see handler and agent outcomes, payouts, misses, reasons, cost and time. Evaluation copies have their own IDs. An approval that needs sign-off is scored on the amount the agent approved.
 
 ## Handler Copilot
 
-Open the sidebar on any signed-in page. Use the conversation list to reopen a chat or start a new one. The browser remembers whether the sidebar is collapsed. Enter sends a message and Shift+Enter starts a new line. Expand a tool card to see the input, result, refusal or source.
+Open the sidebar on any signed-in page. Use the **New chat** and **Previous chats** icons at the top right to start or reopen a conversation. The browser remembers whether the sidebar is collapsed. Enter sends a message and Shift+Enter starts a new line. Expand a tool card to see the input, result, refusal or source.
 
 Ask what needs a handler, start a dispatch or evaluation, or request the pilot success report. Copilot uses Settings concurrency unless the handler specifies 1–25. The persisted run link is available if Copilot reaches its 15-minute wait limit. A working turn stops after 20 minutes. A pending payment confirmation remains available after reload or restart. Dana can confirm or cancel the displayed payment, or send a held decision back with a note.
 
 Set `UNDERCOVER_COPILOT_MEMORY_ENABLED=1` with PostgreSQL to enable background extraction of explicit handler preferences and facts from eligible completed conversations. Notes can appear in a new conversation once extracted. Copilot uses the direct context layer for local development and the context-only gateway credential in Compose.
 
-## Agent Improvement
+## Improvement
 
-Use **Agent Improvement** to see the active claim agent version, configured model and reasoning effort. Dana can start or stop a round and review proposals from the same page. The overview refreshes while a round is open. Use **Refresh** to check for work started in another session.
+Use **Improvement** to see versions tried, rounds and recipes. Dana can start or stop a round from the **Rounds** card and approve or reject a proposal next to its diff. The overview refreshes while a round is open. Use the refresh icon to check for work started in another session.
 
-Open **Configuration history** for each version's held-out accuracy, grade and verdict. Expand a version to see the change and its round's recorded comparison, review history and spending. Open **Improver recipe history** to review recipe changes. Both sections load on demand. Existing Configuration and Instructions bookmarks still open the workspace.
+Select a version, round or recipe in its table to expand the saved details. Version rows show held-out accuracy, grade and verdict. Round details show spending, recorded comparisons and proposal reviews. **Configuration** shows the active claim agent version, configured model, reasoning effort and instructions. An Instructions bookmark opens that section directly.
 
 A round records its starting settings and evaluates the current version if it needs a baseline. Configuration and recipe changes require approval. The backend compares a candidate's held-out scores before promoting it. **Scoreboard** shows the explanation judge's grades and cost alongside claim agent measures. Free models run without the judge and cannot start improvement rounds.
 
-**Settings** shows the approval limit, improvement objectives, tolerances, budget, concurrency and model rates. Dana can change platform settings. Any signed-in handler can set this browser's theme.
+Open **Settings** from the account menu. It shows the approval limit, improvement objectives, tolerances, budget, concurrency and model rates. Dana can change platform settings. Any signed-in handler can set this browser's theme.
+
+The dashboard layout was checked in Chromium at 1,512 pixels in light mode and 390 pixels in dark mode. The four evaluation controls line up at 44 pixels high on desktop. On mobile, the claims table scrolls within its card. The browser test reopens a saved Copilot conversation from the history menu after starting a new chat.
 
 In a read-only Supabase sample with warm connections, the overview took 0.59 seconds and three SQL statements. Opening configuration history separately took 8.27 seconds and seven statements. The legacy configuration read took 20.91 seconds and 42 statements in the same sample. The version accuracy, grades and exact round spending matched the previous reads.
 

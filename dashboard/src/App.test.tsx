@@ -20,6 +20,7 @@ vi.mock("./SignIn", () => ({
 
 const row: QueueRow = {
   claim_id: "TEST-01",
+  summary: "Overnight delay",
   customer_name: "Sam",
   claim_type: "trip_delay",
   submitted_on: "2026-05-03",
@@ -87,6 +88,7 @@ function serve() {
         id: "run",
         status: "running",
         concurrency: 3,
+        started_at: "2026-05-03T11:00:00Z",
         items: [],
         cost: 0,
         seconds: 0,
@@ -164,6 +166,10 @@ it("opens the queue, filters it and displays instructions", async () => {
   expect(screen.getByText("No claims in this view.")).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: "Show all claims" }));
   expect(screen.getByText("$1,010.00")).toBeDefined();
+  expect(
+    screen.getByRole("columnheader", { name: "Claim summary" }),
+  ).toBeDefined();
+  expect(screen.getByText("Overnight delay")).toBeDefined();
   expect(screen.getByRole("columnheader", { name: "Decision" })).toBeDefined();
   expect(screen.getByRole("columnheader", { name: "Payout" })).toBeDefined();
   expect(screen.getByRole("cell", { name: "No decision" })).toBeDefined();
@@ -174,13 +180,13 @@ it("opens the queue, filters it and displays instructions", async () => {
   expect(within(screen.getByRole("main")).queryByRole("textbox")).toBeNull();
   route("configuration");
   expect(
-    (
-      await screen.findByRole("link", { name: "Agent Improvement" })
-    ).getAttribute("aria-current"),
+    (await screen.findByRole("link", { name: "Configuration" })).getAttribute(
+      "aria-current",
+    ),
   ).toBe("page");
   expect(
-    screen.getByText("Configuration history").closest("details")?.open,
-  ).toBe(true);
+    await screen.findByRole("heading", { name: "Current configuration" }),
+  ).toBeDefined();
 });
 it("reads evidence, starts review and signs off a saved approval", async () => {
   serve();
@@ -221,12 +227,12 @@ it("sends the dispatch concurrency and shows a running dispatch", async () => {
   fireEvent.click(
     await screen.findByRole("button", { name: "Start dispatch" }),
   );
+  const dispatch = screen.getByRole("region", { name: "Dispatch" });
+  expect(await within(dispatch).findByText("Running")).toBeDefined();
   expect(
-    await screen.findByRole("heading", { name: "Dispatch" }),
-  ).toBeDefined();
-  expect(
-    screen.getByRole<HTMLButtonElement>("button", { name: "Dispatch running…" })
-      .disabled,
+    within(dispatch).getByRole<HTMLButtonElement>("button", {
+      name: "Dispatch running…",
+    }).disabled,
   ).toBe(true);
   expect(
     fetcher.mock.calls.find(([url]) => url.endsWith("/dispatches"))?.[1]?.body,
@@ -246,7 +252,9 @@ it("validates concurrency and reports a start error", async () => {
     return originalFetch(url, options);
   });
   render(<App />);
-  const input = await screen.findByRole("spinbutton", { name: "Claim agents" });
+  const input = await screen.findByRole("spinbutton", {
+    name: "Claim agents at once",
+  });
   const button = screen.getByRole<HTMLButtonElement>("button", {
     name: "Start dispatch",
   });
@@ -321,15 +329,17 @@ it("starts an evaluation and opens its comparison table", async () => {
   fireEvent.change(screen.getByLabelText("Dataset"), {
     target: { value: "held_out" },
   });
-  fireEvent.click(screen.getByLabelText("Five tiny claims"));
-  fireEvent.change(screen.getByLabelText("Claim agents"), {
+  fireEvent.change(screen.getByLabelText("Claim count"), {
+    target: { value: "5" },
+  });
+  fireEvent.change(screen.getByLabelText("Claim agents at once"), {
     target: { value: "5" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Start evaluation" }));
   expect(
     await screen.findByRole("link", { name: "Held-out set · Tiny" }),
   ).toBeDefined();
-  expect(screen.getByText("$1,500.00")).toBeDefined();
+  expect(screen.getByText("$1,500.00 mistake cost")).toBeDefined();
   expect(
     fetcher.mock.calls.find(([, options]) => options?.method === "POST")?.[1]
       ?.body,

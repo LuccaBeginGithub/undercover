@@ -12,13 +12,16 @@ import {
   type Turn,
 } from "./copilot";
 import { CopilotRun } from "./CopilotRun";
+import { Icon } from "./Icon";
+import { dateTime } from "./claims";
 import "./copilot.css";
 
 const collapseKey = "undercover.copilot.collapsed";
 const suggestions = [
-  "What needs a handler today?",
-  "What is our approval limit?",
-  "Explain the difference between the plans.",
+  "What needs me today?",
+  "How did the latest dispatch go?",
+  "Are we meeting the success criteria we agreed?",
+  "What does the policy wording say about baggage delays?",
 ];
 
 function useConversation(handlerId: string) {
@@ -124,7 +127,7 @@ export function CopilotSidebar({
         aria-label="Open Copilot"
         onClick={toggle}
       >
-        <span aria-hidden="true">✧</span>
+        <Icon name="robot" />
       </button>
     );
 
@@ -132,7 +135,8 @@ export function CopilotSidebar({
     <aside className="copilot" aria-label="Copilot">
       <CopilotHeader
         selected={selected}
-        conversations={history.data ?? []}
+        conversations={history.data}
+        historyError={history.error}
         disabled={busy}
         onCollapse={toggle}
         onChoose={selectConversation}
@@ -140,6 +144,7 @@ export function CopilotSidebar({
       <Transcript
         name={handler.name}
         turns={current?.turns ?? []}
+        loading={loading}
         locked={locked}
         busy={busy}
         submit={submit}
@@ -150,7 +155,7 @@ export function CopilotSidebar({
         message={message}
         locked={locked}
         waiting={waiting}
-        error={error || resource.error || history.error}
+        error={error || resource.error}
         setMessage={setMessage}
         submit={submit}
       />
@@ -161,60 +166,91 @@ export function CopilotSidebar({
 function CopilotHeader({
   selected,
   conversations,
+  historyError,
   disabled,
   onCollapse,
   onChoose,
 }: {
   readonly selected: string;
-  readonly conversations: ConversationSummary[];
+  readonly conversations?: ConversationSummary[];
+  readonly historyError: string;
   readonly disabled: boolean;
   readonly onCollapse: () => void;
   readonly onChoose: (id: string) => void;
 }) {
+  const historyId = "copilot-history-menu";
   return (
     <header className="copilot-header">
       <div className="copilot-title">
-        <span className="copilot-mark" aria-hidden="true">
-          ✧
+        <span className="copilot-mark">
+          <Icon name="robot" />
         </span>
         <h2>Copilot</h2>
-        <button
-          type="button"
-          className="copilot-close"
-          aria-label="Collapse Copilot"
-          onClick={onCollapse}
-        >
-          −
-        </button>
+        <div className="copilot-toolbar">
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="New chat"
+            title="New chat"
+            disabled={disabled}
+            onClick={() => {
+              onChoose("");
+            }}
+          >
+            <Icon name="compose" />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Previous chats"
+            title="Previous chats"
+            popoverTarget={historyId}
+            disabled={disabled}
+          >
+            <Icon name="history" />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Collapse Copilot"
+            title="Collapse Copilot"
+            onClick={onCollapse}
+          >
+            <Icon name="collapse" />
+          </button>
+        </div>
       </div>
-      <div className="copilot-history">
-        <button
-          type="button"
-          className="copilot-secondary"
-          disabled={disabled}
-          onClick={() => {
-            onChoose("");
-          }}
-        >
-          New conversation
-        </button>
-        <select
-          aria-label="Previous conversations"
-          value={selected}
-          disabled={disabled}
-          onChange={(event) => {
-            onChoose(event.target.value);
-          }}
-        >
-          <option value="" disabled>
-            Previous conversations
-          </option>
-          {conversations.map(({ id, title }) => (
-            <option key={id} value={id}>
-              {title ?? "New conversation"}
-            </option>
-          ))}
-        </select>
+      <div
+        id={historyId}
+        className="floating-menu copilot-history-menu"
+        popover="auto"
+        aria-label="Previous chats"
+      >
+        <h3>Previous chats</h3>
+        {historyError && <p role="alert">{historyError}</p>}
+        {!conversations && !historyError && <p>Loading chats…</p>}
+        {conversations?.length === 0 && <p>No previous chats.</p>}
+        {conversations?.map(({ id, title, updated_at }) => (
+          <button
+            key={id}
+            type="button"
+            className="history-option"
+            aria-current={selected === id ? "true" : undefined}
+            popoverTarget={historyId}
+            popoverTargetAction="hide"
+            disabled={disabled}
+            onClick={() => {
+              onChoose(id);
+            }}
+          >
+            <span>{title ?? "Untitled chat"}</span>
+            {updated_at && (
+              <small>
+                <time dateTime={updated_at}>{dateTime(updated_at)}</time>
+              </small>
+            )}
+          </button>
+        ))}
       </div>
     </header>
   );
@@ -223,6 +259,7 @@ function CopilotHeader({
 function Transcript({
   name,
   turns,
+  loading,
   locked,
   busy,
   submit,
@@ -230,6 +267,7 @@ function Transcript({
 }: {
   readonly name: string;
   readonly turns: Turn[];
+  readonly loading: boolean;
   readonly locked: boolean;
   readonly busy: boolean;
   readonly submit: (text: string) => void;
@@ -250,10 +288,18 @@ function Transcript({
       aria-label="Conversation"
       ref={transcript}
     >
-      {!turns.length && (
+      {loading && (
+        <p className="copilot-loading" role="status">
+          Loading conversation…
+        </p>
+      )}
+      {!loading && !turns.length && (
         <div className="copilot-empty">
-          <h3>Hi, {name.split(" ")[0]}</h3>
-          <p>How can I help with your claims?</p>
+          <h3>Hello, {name.split(" ")[0]}.</h3>
+          <p>
+            Ask about the queue, a claim or policy wording. I can also start
+            runs and help with claim actions using your permissions.
+          </p>
           {suggestions.map((text) => (
             <button
               type="button"
@@ -264,7 +310,8 @@ function Transcript({
                 submit(text);
               }}
             >
-              {text}
+              <Icon name="sparkle" />
+              <span>{text}</span>
             </button>
           ))}
         </div>
@@ -316,7 +363,7 @@ function Composer({
           placeholder={
             waiting ? "Answer the confirmation first" : "Ask the Copilot"
           }
-          rows={2}
+          rows={1}
           maxLength={8000}
           value={message}
           disabled={locked}
@@ -340,7 +387,7 @@ function Composer({
           aria-label="Send message"
           disabled={locked || !message.trim()}
         >
-          ↑
+          <Icon name="up" />
         </button>
       </form>
       <small>Signed in as {name}</small>

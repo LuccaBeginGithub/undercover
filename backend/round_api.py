@@ -71,10 +71,12 @@ def overview(_handler: SignedIn) -> dict:
         current = configuration.current(db)
         active = round_store.active(db)
         round_view = round_store.present(db, active) if active else None
+        approval_limit_cents = store.setting(db, "limit_cents")
     return {
         "current": current,
         "round": round_view,
         "enabled": not free_model(select_model()),
+        "approval_limit_cents": approval_limit_cents,
     }
 
 
