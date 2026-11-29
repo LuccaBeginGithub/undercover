@@ -675,16 +675,19 @@ select.field-control {
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 980px) {
   .bar {
     gap: 14px;
   }
   .bar nav {
     gap: 12px;
   }
+  .account-name {
+    display: none;
+  }
 }
 
-@media (max-width: 740px) {
+@media (max-width: 840px) {
   :root {
     --top-height: 102px;
   }
@@ -716,9 +719,6 @@ select.field-control {
   .avatar {
     width: 32px;
     height: 32px;
-  }
-  .account-name {
-    display: none;
   }
   .account-menu {
     top: 54px;
@@ -757,6 +757,10 @@ select.field-control {
 }
 
 @media (max-width: 360px) {
+  .bar nav a {
+    padding-inline: 0;
+    font-size: 12px;
+  }
   .panel .evaluation-form {
     grid-template-columns: minmax(0, 1fr);
   }

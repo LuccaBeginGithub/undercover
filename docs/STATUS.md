@@ -90,7 +90,7 @@ A round records its starting settings and evaluates the current version if it ne
 
 Open **Settings** from the account menu. It shows the approval limit, improvement objectives, tolerances, budget, concurrency and model rates. Dana can change platform settings. Any signed-in handler can set this browser's theme.
 
-The dashboard layout was checked in Chromium at 1,512 pixels in light mode and 390 pixels in dark mode. The four evaluation controls line up at 44 pixels high on desktop. On mobile, the claims table scrolls within its card. The browser test reopens a saved Copilot conversation from the history menu after starting a new chat.
+The dashboard layout was checked in Chromium at 1,512 pixels in light mode and 390 pixels in dark mode. The four evaluation controls line up at 44 pixels high on desktop. The queue fits phone and tablet viewports down to 320 pixels, with wide tables scrolling inside their cards. The browser test reopens a saved Copilot conversation from the history menu after starting a new chat.
 
 In a read-only Supabase sample with warm connections, the overview took 0.59 seconds and three SQL statements. Opening configuration history separately took 8.27 seconds and seven statements. The legacy configuration read took 20.91 seconds and 42 statements in the same sample. The version accuracy, grades and exact round spending matched the previous reads.
 

@@ -40,6 +40,12 @@ test("shows the saved dispatch with the requested concurrency and claim outcomes
   expect(run.items.find((item) => item.claim_id === "CLM-1025")?.status).toBe(
     "waiting_for_sign_off",
   );
+  for (const width of [320, 390, 768, 843]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+      .toBe(width);
+  }
 });
 
 test("starts a held-out evaluation and opens its claim comparisons", async ({
