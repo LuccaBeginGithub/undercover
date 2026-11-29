@@ -80,13 +80,15 @@ def openrouter_model(
     *,
     parallel_tool_calls: bool | None = None,
     require_parameters: bool = False,
+    http_client: httpx.Client | None = None,
 ) -> ChatOpenAI:
     return ChatOpenAI(
         model=name,
         base_url=OPENROUTER_BASE_URL,
         api_key=SecretStr(os.environ["OPENROUTER_API_KEY"]),
         reasoning_effort=effort,
-        timeout=120,
+        timeout=http_client.timeout if http_client is not None else 120,
+        http_client=http_client,
         max_retries=0,
         model_kwargs=(
             {}

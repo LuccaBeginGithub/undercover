@@ -149,9 +149,15 @@ export function CopilotRun({
         </section>
       )}
       {turn.error && (
-        <p className="copilot-error" role="alert">
-          {turn.error}
-        </p>
+        <div className="copilot-error" role="alert">
+          <p>{turn.error}</p>
+          {turn.steps.some((step) => step.status === "done" && step.result) && (
+            <p>
+              Expand the completed tool cards to see the records Copilot
+              retrieved.
+            </p>
+          )}
+        </div>
       )}
       {turn.answer && (
         <div className="copilot-reply">

@@ -14,7 +14,7 @@ from langchain_core.exceptions import ModelError
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from agent import checkpoints, copilot_graph
+from agent import checkpoints, copilot_graph, copilot_transport
 from agent.copilot_client import TurnContext, signed_client
 from agent.copilot_memory import HandlerMemory
 from undercover_core.copilot import WorkerTurn
@@ -88,7 +88,10 @@ async def lifespan(app: FastAPI):
         "true",
         "yes",
     )
-    with checkpoints.resources(with_memory=memory_enabled) as resources:
+    with (
+        checkpoints.resources(with_memory=memory_enabled) as resources,
+        copilot_transport.connections(),
+    ):
         worker = Copilot(resources)
         stop = Event()
         extractor = (

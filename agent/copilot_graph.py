@@ -24,7 +24,14 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, interrupt
 from langsmith import tracing_context
 
-from agent import copilot_referrals, copilot_report, copilot_tools, copilot_wait, main
+from agent import (
+    copilot_referrals,
+    copilot_report,
+    copilot_tools,
+    copilot_transport,
+    copilot_wait,
+    main,
+)
 from agent.copilot_client import TurnContext
 from agent.usage import reported_usage
 from undercover_core.copilot import COPILOT_ACTIONS
@@ -63,7 +70,11 @@ class State(TypedDict):
 
 
 def model(name: str):
-    return main.openrouter_model(name, "low" if name == DEFAULT_MODEL else None)
+    return main.openrouter_model(
+        name,
+        "low" if name == DEFAULT_MODEL else None,
+        http_client=copilot_transport.client(),
+    )
 
 
 def after_model(state: State) -> str:

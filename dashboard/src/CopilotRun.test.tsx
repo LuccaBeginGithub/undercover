@@ -100,3 +100,17 @@ it("renders saved measures and unavailable figures", () => {
     screen.getByRole("link", { name: "Open evaluation" }).getAttribute("href"),
   ).toBe("#scoreboard/run-check");
 });
+
+it("keeps retrieved records visible when Copilot cannot finish its reply", () => {
+  const failed: Turn = {
+    ...turn,
+    status: "failed",
+    error: "Copilot's model service is temporarily unavailable.",
+    steps: [{ ...turn.steps[0], status: "done", result: "Saved policy text" }],
+  };
+  render(<CopilotRun turn={failed} disabled={false} onConfirm={vi.fn()} />);
+  expect(screen.getByRole("alert").textContent).toContain(
+    "Expand the completed tool cards",
+  );
+  expect(screen.getByText("Saved policy text")).toBeDefined();
+});

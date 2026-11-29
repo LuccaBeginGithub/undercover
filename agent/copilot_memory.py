@@ -13,7 +13,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.store.base import BaseStore, PutOp
 from pydantic import BaseModel, Field
 
-from agent import main
+from agent import copilot_transport, main
 from agent.memory import CONTACT, MEDICAL, Note, terms
 from undercover_core.memory import HANDLER_NAMESPACE, HANDLER_PENDING_NAMESPACE
 from undercover_core.model_choice import select_model
@@ -38,7 +38,12 @@ class HandlerNotes(BaseModel):
 
 
 def extract(message: str, answer: str) -> HandlerNotes:
-    model = main.openrouter_model(select_model(), None, require_parameters=True)
+    model = main.openrouter_model(
+        select_model(),
+        None,
+        require_parameters=True,
+        http_client=copilot_transport.client(),
+    )
     result = model.with_structured_output(
         HandlerNotes, method="function_calling"
     ).invoke(
