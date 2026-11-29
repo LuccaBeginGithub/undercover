@@ -31,6 +31,7 @@ test("shows live cards, formats answers, and keeps a confirmation after reload",
   await ask(page, "这些claim分别为什么refer");
   const referral = sidebar.getByRole("listitem").filter({ hasText: reason });
   await expect(referral.getByRole("link", { name: "CLM-1018" })).toBeVisible();
+  await expect(sidebar.getByText(/^2 model calls/)).toHaveCount(2);
   await sidebar.getByRole("button", { name: "New chat" }).click();
 
   await ask(page, "Read CLM-1001");

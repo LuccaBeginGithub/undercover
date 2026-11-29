@@ -1,3 +1,4 @@
+import json
 from contextlib import contextmanager
 from threading import Event
 from typing import cast
@@ -8,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from langchain_core.exceptions import ModelConnectionError, ModelInvalidRequestError
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 
 from agent import (
     checkpoints,
@@ -299,7 +300,7 @@ def seed_hold(api, claim_id="CLM-1001", amount=1420):
     )
 
 
-def test_queue_shortcut_uses_one_signed_read_without_a_model(
+def test_queue_shortcut_uses_the_model_and_signed_queue_read(
     connected_copilot, monkeypatch
 ):
     api, worker, captures = connected_copilot
@@ -308,19 +309,36 @@ def test_queue_shortcut_uses_one_signed_read_without_a_model(
     api.post(
         "/api/claims/CLM-1002/send-back", json={"note": "Check the evidence again."}
     ).raise_for_status()
+    summary = "CLM-1001: $1,420.00 awaiting sign-off. CLM-1002: sent back."
+
+    class QueueModel(Model):
+        def _generate(self, messages, *args, **kwargs):
+            if isinstance(last := messages[-1], ToolMessage):
+                rows = {row["claim_id"]: row for row in json.loads(last.text)}
+                assert rows["CLM-1001"]["status"] == "waiting_for_sign_off"
+                assert rows["CLM-1001"]["payout"] == 1420
+                assert rows["CLM-1002"]["status"] == "sent_back"
+            return super()._generate(messages, *args, **kwargs)
+
     monkeypatch.setattr(
-        copilot_graph, "model", lambda _: pytest.fail("Queue summary is deterministic")
+        copilot_graph,
+        "model",
+        lambda _: QueueModel(
+            messages=iter(
+                [
+                    call("list_claims"),
+                    AIMessage(content=summary),
+                ]
+            )
+        ),
     )
     path = open_chat(api)
     with worker():
         send(api, path, "What needs me today?")
     [turn] = api.get(path).json()["turns"]
     assert turn["status"] == "done"
-    assert turn["calls"] == turn["cost"] == 0
-    assert turn["answer"] == (
-        "- **Payouts awaiting sign-off** · CLM-1001 · $1,420.00\n"
-        "- **Sent back and awaiting review** · CLM-1002"
-    )
+    assert turn["calls"] == 2
+    assert turn["answer"] == summary
     assert [(step["name"], step["status"]) for step in turn["steps"]] == [
         ("list_claims", "done")
     ]
@@ -328,13 +346,17 @@ def test_queue_shortcut_uses_one_signed_read_without_a_model(
     assert api.get("/api/dispatches/latest").json() is None
 
 
-def test_referral_followup_uses_saved_queue_ids_and_reasons(
-    connected_copilot, monkeypatch
+@pytest.mark.parametrize(
+    "question",
+    [
+        "这些claim分别为什么refer",
+        "Could you briefly explain what led to those referrals?",
+    ],
+)
+def test_referral_followup_passes_history_and_saved_reasons_to_the_model(
+    connected_copilot, monkeypatch, question
 ):
     api, worker, _ = connected_copilot
-    monkeypatch.setattr(
-        copilot_graph, "model", lambda _: pytest.fail("Reasons are already recorded")
-    )
     decisions = {
         "CLM-1003": "The carrier did not confirm the cause of the delay.",
         "CLM-1004": "The [receipt] is missing. See earlier claim CLM-1111.",
@@ -354,39 +376,55 @@ def test_referral_followup_uses_saved_queue_ids_and_reasons(
             },
         ).raise_for_status()
 
-    path = open_chat(api)
-    for message in (
-        "What needs me today?",
-        "这些claim分别为什么refer",
-        "Why were these claims referred?",
-        "Why were CLM-1003 and CLM-1001 referred?",
-    ):
-        with worker():
-            send(api, path, message)
-
-    summary, chinese, english, explicit = api.get(path).json()["turns"]
-    assert "Referred claims** · CLM-1003, CLM-1004" in summary["answer"]
-    for turn in (chinese, english):
-        assert turn["status"] == "done"
-        assert turn["calls"] == turn["cost"] == 0
-        assert turn["answer"] == (
-            "Recorded referral reasons\n\n"
-            "- **CLM-1003** · The carrier did not confirm the cause of the delay.\n"
-            r"- **CLM-1004** · The \[receipt\] is missing. See earlier claim CLM-1111."
-        )
-        [step] = turn["steps"]
-        assert step["name"] == "list_claims"
-        assert step["main_input"] == "['CLM-1003', 'CLM-1004']"
-    assert "CLM-1004" not in explicit["answer"]
-    assert (
-        "**CLM-1001** · A current referral reason is unavailable." in explicit["answer"]
+    worklist = "Two referrals need review: CLM-1003 and CLM-1004."
+    reply = (
+        "- CLM-1003: Carrier's delay reason is missing.\n"
+        "- CLM-1004: Receipt is missing."
     )
-    fresh = open_chat(api)
+    path = open_chat(api)
+    monkeypatch.setattr(
+        copilot_graph,
+        "model",
+        lambda _: Model(
+            messages=iter([call("list_claims"), AIMessage(content=worklist)])
+        ),
+    )
     with worker():
-        send(api, fresh, "Why were these claims referred?")
-    [unresolved] = api.get(fresh).json()["turns"]
-    assert "Give me their claim IDs" in unresolved["answer"]
-    assert unresolved["steps"] == []
+        send(api, path, "What needs me today?")
+
+    class FollowupModel(Model):
+        def _generate(self, messages, *args, **kwargs):
+            if isinstance(last := messages[-1], ToolMessage):
+                reasons = {
+                    row["claim_id"]: row["reason"] for row in json.loads(last.text)
+                }
+                assert reasons == decisions
+            else:
+                assert last.text == question
+                assert messages[-2].text == worklist
+            return super()._generate(messages, *args, **kwargs)
+
+    monkeypatch.setattr(
+        copilot_graph,
+        "model",
+        lambda _: FollowupModel(
+            messages=iter(
+                [
+                    call("list_claims", referral_ids=list(decisions)),
+                    AIMessage(content=reply),
+                ]
+            )
+        ),
+    )
+    with worker():
+        send(api, path, question)
+    _, turn = api.get(path).json()["turns"]
+    assert turn["status"] == "done"
+    assert turn["calls"] == 2
+    assert turn["answer"] == reply
+    [step] = turn["steps"]
+    assert step["name"] == "list_claims"
+    assert step["main_input"] == "['CLM-1003', 'CLM-1004']"
 
 
 def send(api, path, message, **options):

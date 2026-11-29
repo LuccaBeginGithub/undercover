@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import time
 from contextlib import contextmanager
 from dataclasses import replace
@@ -183,15 +184,46 @@ class CopilotModel(PilotModel):
     def _generate(self, messages, **kwargs):
         last = messages[-1]
         if isinstance(last, ToolMessage):
-            reply = AIMessage(content=(
+            reply = AIMessage(content=self.copilot_reply(last))
+        else:
+            name, args = self.copilot_read(messages)
+            reply = AIMessage(
+                content="",
+                tool_calls=[{"id": str(uuid4()), "name": name, "args": args}],
+            )
+        return ChatResult(generations=[ChatGeneration(message=reply)])
+
+    def copilot_read(self, messages):
+        question = messages[-1].text
+        if question == "What needs me today?":
+            return "list_claims", {}
+        if question == "这些claim分别为什么refer":
+            referrals = messages[-2].text.partition("Referred claims")[2]
+            claim_ids = re.findall(r"\bCLM-\d+\b", referrals)
+            return "list_claims", {"referral_ids": claim_ids}
+        return "get_claim", {"claim_id": "CLM-1001"}
+
+    def copilot_reply(self, step):
+        if step.name != "list_claims":
+            return (
                 "**Saved claim**\n\n"
                 "| Claim | Source |\n| --- | --- |\n| CLM-1001 | Application |"
-            ))
-            return ChatResult(generations=[ChatGeneration(message=reply)])
-        reply = AIMessage(content="", tool_calls=[{
-            "id": str(uuid4()), "name": "get_claim", "args": {"claim_id": "CLM-1001"},
-        }])
-        return ChatResult(generations=[ChatGeneration(message=reply)])
+            )
+        rows = json.loads(step.text)
+        if rows and "reason" in rows[0]:
+            return "\n".join(f"- {row['claim_id']} · {row['reason']}" for row in rows)
+        held = ", ".join(
+            f"{row['claim_id']} · ${row['payout']:,.2f}"
+            for row in rows
+            if row["status"] == "waiting_for_sign_off"
+        )
+        referred = ", ".join(
+            row["claim_id"] for row in rows if row["decision_outcome"] == "refer"
+        )
+        return (
+            f"- **Payouts awaiting sign-off** · {held}\n"
+            f"- **Referred claims** · {referred}"
+        )
 
 
 def slow_copilot_read(self, name, inputs):
