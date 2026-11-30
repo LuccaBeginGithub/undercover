@@ -87,7 +87,39 @@
 }
 
 .session {
+  display: flex;
+  align-items: center;
+  gap: clamp(4px, 1vw, 14px);
   margin-left: auto;
+}
+
+.language-toggle {
+  flex: none;
+  min-width: 2.75rem;
+  min-height: 2.25rem;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 0.65rem;
+  color: var(--ink);
+  background: var(--surface);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+.language-toggle:hover {
+  background: var(--surface-raised);
+}
+.session .language-toggle {
+  border-color: rgb(255 255 255 / 24%);
+  color: white;
+  background: transparent;
+}
+.session .language-toggle:hover {
+  background: rgb(255 255 255 / 8%);
+}
+.signin-language {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 0.75rem;
 }
 
 .account-trigger {
@@ -693,7 +725,7 @@ select.field-control {
   }
   .bar {
     display: grid;
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     grid-template-rows: 58px 44px;
     gap: 0;
   }
@@ -757,6 +789,9 @@ select.field-control {
 }
 
 @media (max-width: 360px) {
+  .brand em {
+    display: none;
+  }
   .bar nav a {
     padding-inline: 0;
     font-size: 12px;

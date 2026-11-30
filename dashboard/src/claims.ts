@@ -130,28 +130,40 @@ export interface Handler {
   name: string;
   can_approve_over_limit: boolean;
 }
-export const money = (value: number) =>
-  new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(
-    value,
-  );
+const currencies = {
+  en: new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }),
+  "zh-CN": new Intl.NumberFormat("zh-CN", {
+    style: "currency",
+    currency: "USD",
+  }),
+};
+export const money = (value: number, locale: Locale = "en") =>
+  currencies[locale].format(value);
 export const label = (value: string) =>
   value.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
-export const date = (value: string) =>
-  new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(new Date(value));
-
-const utcDateTime = new Intl.DateTimeFormat("en-US", {
+type Locale = "en" | "zh-CN";
+const dateFields = {
   month: "short",
   day: "numeric",
   year: "numeric",
+  timeZone: "UTC",
+} as const;
+const timeFields = {
+  ...dateFields,
   hour: "numeric",
   minute: "2-digit",
   second: "2-digit",
-  timeZone: "UTC",
   timeZoneName: "short",
-});
-export const dateTime = (value: string) => utcDateTime.format(new Date(value));
+} as const;
+const dates = {
+  en: new Intl.DateTimeFormat("en-US", dateFields),
+  "zh-CN": new Intl.DateTimeFormat("zh-CN", dateFields),
+};
+const times = {
+  en: new Intl.DateTimeFormat("en-US", timeFields),
+  "zh-CN": new Intl.DateTimeFormat("zh-CN", timeFields),
+};
+export const date = (value: string, locale: Locale = "en") =>
+  dates[locale].format(new Date(value));
+export const dateTime = (value: string, locale: Locale = "en") =>
+  times[locale].format(new Date(value));

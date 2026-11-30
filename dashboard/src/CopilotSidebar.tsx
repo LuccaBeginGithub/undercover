@@ -1,3 +1,4 @@
+import { useLocale } from "./i18n/locale";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, useResource } from "./api";
 import { actionAuthorization, type SessionHandler } from "./auth";
@@ -13,7 +14,7 @@ import {
 } from "./copilot";
 import { CopilotRun } from "./CopilotRun";
 import { Icon } from "./Icon";
-import { dateTime, notifyQueueChange } from "./claims";
+import { notifyQueueChange } from "./claims";
 import "./copilot.css";
 
 const collapseKey = "undercover.copilot.collapsed";
@@ -22,7 +23,7 @@ const suggestions = [
   "How did the latest dispatch go?",
   "Are we meeting the success criteria we agreed?",
   "What does the policy wording say about baggage delays?",
-];
+] as const;
 
 function useConversation(handlerId: string) {
   const sessionKey = "undercover.copilot." + handlerId;
@@ -74,6 +75,7 @@ export function CopilotSidebar({
 }: {
   readonly handler: SessionHandler;
 }) {
+  const { t } = useLocale();
   const [open, setOpen] = useState(
     () => localStorage.getItem(collapseKey) !== "true",
   );
@@ -159,7 +161,7 @@ export function CopilotSidebar({
       <button
         type="button"
         className="copilot-tab"
-        aria-label="Open Copilot"
+        aria-label={t("Open Copilot")}
         onClick={toggle}
       >
         <Icon name="robot" />
@@ -167,7 +169,7 @@ export function CopilotSidebar({
     );
 
   return (
-    <aside className="copilot" aria-label="Copilot">
+    <aside className="copilot" aria-label={t("Copilot")}>
       <CopilotHeader
         selected={selected}
         conversations={history.data}
@@ -213,6 +215,7 @@ function CopilotHeader({
   readonly onCollapse: () => void;
   readonly onChoose: (id: string) => void;
 }) {
+  const { t, text, dateTime } = useLocale();
   const historyId = "copilot-history-menu";
   return (
     <header className="copilot-header">
@@ -220,13 +223,13 @@ function CopilotHeader({
         <span className="copilot-mark">
           <Icon name="robot" />
         </span>
-        <h2>Copilot</h2>
+        <h2>{t("Copilot")}</h2>
         <div className="copilot-toolbar">
           <button
             type="button"
             className="icon-button"
-            aria-label="New chat"
-            title="New chat"
+            aria-label={t("New chat")}
+            title={t("New chat")}
             disabled={disabled}
             onClick={() => {
               onChoose("");
@@ -237,8 +240,8 @@ function CopilotHeader({
           <button
             type="button"
             className="icon-button"
-            aria-label="Previous chats"
-            title="Previous chats"
+            aria-label={t("Previous chats")}
+            title={t("Previous chats")}
             popoverTarget={historyId}
             disabled={disabled}
           >
@@ -247,8 +250,8 @@ function CopilotHeader({
           <button
             type="button"
             className="icon-button"
-            aria-label="Collapse Copilot"
-            title="Collapse Copilot"
+            aria-label={t("Collapse Copilot")}
+            title={t("Collapse Copilot")}
             onClick={onCollapse}
           >
             <Icon name="collapse" />
@@ -259,12 +262,12 @@ function CopilotHeader({
         id={historyId}
         className="floating-menu copilot-history-menu"
         popover="auto"
-        aria-label="Previous chats"
+        aria-label={t("Previous chats")}
       >
-        <h3>Previous chats</h3>
-        {historyError && <p role="alert">{historyError}</p>}
-        {!conversations && !historyError && <p>Loading chats…</p>}
-        {conversations?.length === 0 && <p>No previous chats.</p>}
+        <h3>{t("Previous chats")}</h3>
+        {historyError && <p role="alert">{text(historyError)}</p>}
+        {!conversations && !historyError && <p>{t("Loading chats…")}</p>}
+        {conversations?.length === 0 && <p>{t("No previous chats.")}</p>}
         {conversations?.map(({ id, title, updated_at }) => (
           <button
             key={id}
@@ -278,7 +281,7 @@ function CopilotHeader({
               onChoose(id);
             }}
           >
-            <span>{title ?? "Untitled chat"}</span>
+            <span>{title ?? t("Untitled chat")}</span>
             {updated_at && (
               <small>
                 <time dateTime={updated_at}>{dateTime(updated_at)}</time>
@@ -308,6 +311,7 @@ function Transcript({
   readonly submit: (text: string) => void;
   readonly confirm: (turn: Turn, approved: boolean) => void;
 }) {
+  const { t } = useLocale();
   const transcript = useRef<HTMLDivElement>(null);
   const last = turns.at(-1);
   const id = last?.id;
@@ -320,33 +324,34 @@ function Transcript({
   return (
     <div
       className="copilot-transcript"
-      aria-label="Conversation"
+      aria-label={t("Conversation")}
       ref={transcript}
     >
       {loading && (
         <p className="copilot-loading" role="status">
-          Loading conversation…
+          {t("Loading conversation…")}
         </p>
       )}
       {!loading && !turns.length && (
         <div className="copilot-empty">
-          <h3>Hello, {name.split(" ")[0]}.</h3>
+          <h3>{t("Hello, {name}.", { name: name.split(" ")[0] })}</h3>
           <p>
-            Ask about the queue, a claim or policy wording. I can also start
-            runs and help with claim actions using your permissions.
+            {t(
+              "Ask about the queue, a claim or policy wording. I can also start runs and help with claim actions using your permissions.",
+            )}
           </p>
-          {suggestions.map((text) => (
+          {suggestions.map((suggestion) => (
             <button
               type="button"
               className="copilot-suggestion"
               disabled={locked}
-              key={text}
+              key={suggestion}
               onClick={() => {
-                submit(text);
+                submit(t(suggestion));
               }}
             >
               <Icon name="sparkle" />
-              <span>{text}</span>
+              <span>{t(suggestion)}</span>
             </button>
           ))}
         </div>
@@ -380,11 +385,12 @@ function Composer({
   readonly setMessage: (text: string) => void;
   readonly submit: (text: string) => void;
 }) {
+  const { t, text } = useLocale();
   return (
     <footer className="copilot-composer">
       {error && (
         <p className="copilot-error" role="alert">
-          {error}
+          {text(error)}
         </p>
       )}
       <form
@@ -394,9 +400,9 @@ function Composer({
         }}
       >
         <textarea
-          aria-label="Ask the Copilot"
+          aria-label={t("Ask the Copilot")}
           placeholder={
-            waiting ? "Answer the confirmation first" : "Ask the Copilot"
+            waiting ? t("Answer the confirmation first") : t("Ask the Copilot")
           }
           rows={1}
           maxLength={8000}
@@ -419,13 +425,13 @@ function Composer({
         <button
           type="submit"
           className="copilot-send"
-          aria-label="Send message"
+          aria-label={t("Send message")}
           disabled={locked || !message.trim()}
         >
           <Icon name="up" />
         </button>
       </form>
-      <small>Signed in as {name}</small>
+      <small>{t("Signed in as {name}", { name })}</small>
     </footer>
   );
 }

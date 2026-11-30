@@ -1,10 +1,7 @@
+import { useLocale } from "./i18n/locale";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, useResource } from "./api";
 import {
-  date,
-  label,
-  money,
-  outcomes,
   queueChangeEvent,
   statuses,
   type QueueRow,
@@ -66,37 +63,40 @@ function ClaimList({
   readonly filter: Status | null;
   readonly reset: () => void;
 }) {
+  const { t, status, outcome, date, money, label } = useLocale();
   return (
     <section className="panel table-panel" aria-labelledby="claim-list">
       <div className="panel-heading">
         <h2 id="claim-list">
-          {filter ? statuses[filter] + " claims" : "Claim list"}
+          {filter
+            ? t("{status} claims", { status: status(filter) })
+            : t("Claim list")}
         </h2>
         {filter && (
           <button className="text-button" onClick={reset}>
-            Show all claims
+            {t("Show all claims")}
           </button>
         )}
       </div>
       {rows.length ? (
-        <div className="table-scroll" role="region" aria-label="Claims">
+        <div className="table-scroll" role="region" aria-label={t("Claims")}>
           <table className="data-table">
             <thead>
               <tr>
-                <th scope="col">Claim</th>
-                <th scope="col">Customer</th>
+                <th scope="col">{t("Claim")}</th>
+                <th scope="col">{t("Customer")}</th>
                 <th scope="col" className="claim-summary">
-                  Claim summary
+                  {t("Claim summary")}
                 </th>
-                <th scope="col">Submitted</th>
+                <th scope="col">{t("Submitted")}</th>
                 <th scope="col" className="amount">
-                  Requested
+                  {t("Requested")}
                 </th>
-                <th scope="col">Decision</th>
+                <th scope="col">{t("Decision")}</th>
                 <th scope="col" className="amount">
-                  Payout
+                  {t("Payout")}
                 </th>
-                <th scope="col">Status</th>
+                <th scope="col">{t("Status")}</th>
               </tr>
             </thead>
             <tbody>
@@ -121,18 +121,14 @@ function ClaimList({
                   <td>
                     <Badge
                       tone={row.decision_outcome ?? "no_decision"}
-                      text={
-                        row.decision_outcome
-                          ? outcomes[row.decision_outcome]
-                          : "No decision"
-                      }
+                      text={outcome(row.decision_outcome)}
                     />
                   </td>
                   <td className="numeric">
                     {row.payout === null ? "—" : money(row.payout)}
                   </td>
                   <td>
-                    <Badge tone={row.status} text={statuses[row.status]} />
+                    <Badge tone={row.status} text={status(row.status)} />
                   </td>
                 </tr>
               ))}
@@ -140,13 +136,14 @@ function ClaimList({
           </table>
         </div>
       ) : (
-        <p className="empty">No claims in this view.</p>
+        <p className="empty">{t("No claims in this view.")}</p>
       )}
     </section>
   );
 }
 
 export function Queue() {
+  const { t, status: statusName } = useLocale();
   const { data, error, refresh } = useQueue();
   const [filter, setFilter] = useState<Status | null>(null);
   const claims = data?.claims ?? [];
@@ -154,14 +151,18 @@ export function Queue() {
   return (
     <div className="stack dashboard-page queue-page">
       <header className="page-title">
-        <h1>Claims queue</h1>
+        <h1>{t("Claims queue")}</h1>
         <div className="queue-actions">
-          {data && <span className="count-pill">{claims.length} claims</span>}
+          {data && (
+            <span className="count-pill">
+              {t("{count} claims", { count: claims.length })}
+            </span>
+          )}
           <button
             type="button"
             className="icon-button refresh-button"
-            aria-label="Refresh queue"
-            title="Refresh queue"
+            aria-label={t("Refresh queue")}
+            title={t("Refresh queue")}
             onClick={refresh}
           >
             <Icon name="refresh" />
@@ -169,13 +170,13 @@ export function Queue() {
         </div>
       </header>
       {error && <Notice message={error} retry={refresh} />}
-      {!data && !error && <p role="status">Loading queue…</p>}
+      {!data && !error && <p role="status">{t("Loading queue…")}</p>}
       {data && (
         <>
           <div
             className="metrics"
             role="group"
-            aria-label="Filter claims by status"
+            aria-label={t("Filter claims by status")}
           >
             {(Object.keys(statuses) as Status[]).map((status) => (
               <button
@@ -189,7 +190,7 @@ export function Queue() {
               >
                 <span>
                   <i className="dot" aria-hidden="true" />
-                  {statuses[status]}
+                  {statusName(status)}
                 </span>
                 <strong>
                   {claims.filter((row) => row.status === status).length}

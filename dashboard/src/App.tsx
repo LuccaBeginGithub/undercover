@@ -1,3 +1,5 @@
+import { LanguageProvider, LanguageToggle } from "./i18n/Language";
+import { useLocale, type Locale } from "./i18n/locale";
 import { lazy, Suspense, useSyncExternalStore } from "react";
 import { ClaimView } from "./ClaimView";
 import { Queue } from "./Queue";
@@ -23,9 +25,11 @@ function subscribe(change: () => void) {
 const readHash = () => window.location.hash.slice(1);
 export function App() {
   return (
-    <SignIn>
-      <Workspace />
-    </SignIn>
+    <LanguageProvider>
+      <SignIn>
+        <Workspace />
+      </SignIn>
+    </LanguageProvider>
   );
 }
 
@@ -40,10 +44,10 @@ const pages = {
     label: "Configuration",
     render: () => <ConfigurationPage />,
   },
-};
+} as const;
 type PageName = keyof typeof pages;
 
-function routePage(route: string) {
+function routePage(route: string, t: Locale["t"]) {
   const [prefix, id] = route.split("/");
   if (prefix === "claims" && id)
     return { key: "queue", content: <ClaimView key={id} id={id} /> };
@@ -58,7 +62,7 @@ function routePage(route: string) {
     return {
       key: "settings",
       content: (
-        <Suspense fallback={<p role="status">Loading settings…</p>}>
+        <Suspense fallback={<p role="status">{t("Loading settings…")}</p>}>
           <SettingsPage />
         </Suspense>
       ),
@@ -70,9 +74,10 @@ function routePage(route: string) {
 }
 
 function Workspace() {
+  const { t } = useLocale();
   const handler = useHandler();
   const route = useSyncExternalStore(subscribe, readHash);
-  const page = routePage(route);
+  const page = routePage(route, t);
   return (
     <>
       <div className="top">
@@ -81,16 +86,16 @@ function Workspace() {
             <span className="brandmark">
               <Icon name="shield" />
             </span>
-            UnderCover <em>claims</em>
+            UnderCover <em>{t("claims")}</em>
           </a>
-          <nav aria-label="Workspace">
+          <nav aria-label={t("Workspace")}>
             {Object.entries(pages).map(([key, entry]) => (
               <a
                 key={key}
                 href={"#" + key}
                 aria-current={page.key === key ? "page" : undefined}
               >
-                {entry.label}
+                {t(entry.label)}
               </a>
             ))}
           </nav>
@@ -108,6 +113,7 @@ function Workspace() {
 }
 
 function AccountMenu({ handler }: { readonly handler: SessionHandler }) {
+  const { t } = useLocale();
   const initials = handler.name
     .split(/\s+/)
     .map((part) => part.charAt(0))
@@ -115,18 +121,19 @@ function AccountMenu({ handler }: { readonly handler: SessionHandler }) {
     .join("");
   return (
     <div className="session">
+      <LanguageToggle />
       <button
         type="button"
         className="account-trigger"
         popoverTarget="account-menu"
-        aria-label="Account menu"
+        aria-label={t("Account menu")}
       >
         <span className="account-name">
           <strong>{handler.name}</strong>
           <small>
             {handler.can_approve_over_limit
-              ? "Senior Claims Handler"
-              : "Claims Handler"}
+              ? t("Senior Claims Handler")
+              : t("Claims Handler")}
           </small>
         </span>
         <span className="avatar" aria-hidden="true">
@@ -147,7 +154,8 @@ function AccountMenu({ handler }: { readonly handler: SessionHandler }) {
               ?.hidePopover();
           }}
         >
-          <Icon name="settings" /> Settings
+          <Icon name="settings" />
+          {t("Settings")}
         </a>
         <button
           type="button"
@@ -157,7 +165,8 @@ function AccountMenu({ handler }: { readonly handler: SessionHandler }) {
             void auth?.signOut({ scope: "local" });
           }}
         >
-          <Icon name="logout" /> Sign out
+          <Icon name="logout" />
+          {t("Sign out")}
         </button>
       </div>
     </div>

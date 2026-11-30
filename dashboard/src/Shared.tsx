@@ -1,3 +1,4 @@
+import { useLocale } from "./i18n/locale";
 import type { Outcome, Status } from "./claims";
 export function Badge({
   tone,
@@ -20,12 +21,13 @@ export function Notice({
   readonly message: string;
   readonly retry?: () => void;
 }) {
+  const { t, text } = useLocale();
   return (
     <div className="notice" role="alert">
-      {message}
+      {text(message)}
       {retry && (
         <button className="text-button" onClick={retry}>
-          Retry
+          {t("Retry")}
         </button>
       )}
     </div>

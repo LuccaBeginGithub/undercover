@@ -1,18 +1,10 @@
+import { useLocale } from "./i18n/locale";
 import { useState } from "react";
 import { Badge, Notice } from "./Shared";
+import { outcomes, type Outcome } from "./claims";
 import {
-  dateTime,
-  label,
-  money,
-  outcomes,
-  statuses,
-  type Outcome,
-} from "./claims";
-import {
-  cost,
   maxConcurrency,
   runTone,
-  seconds,
   startRun,
   validConcurrency,
   type Run,
@@ -27,6 +19,7 @@ function DispatchForm({
   readonly running: boolean;
   readonly refresh: () => void;
 }) {
+  const { t } = useLocale();
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
   const [concurrency, setConcurrency] = useState("3");
@@ -61,7 +54,9 @@ function DispatchForm({
         }}
       >
         <div className="field">
-          <label htmlFor="dispatch-concurrency">Claim agents at once</label>
+          <label htmlFor="dispatch-concurrency">
+            {t("Claim agents at once")}
+          </label>
           <input
             id="dispatch-concurrency"
             className="field-control"
@@ -77,7 +72,7 @@ function DispatchForm({
           />
         </div>
         <button type="submit" className="primary" disabled={!canStart}>
-          {busy ? "Dispatch running…" : "Start dispatch"}
+          {busy ? t("Dispatch running…") : t("Start dispatch")}
         </button>
       </form>
       {error && <Notice message={error} />}
@@ -85,42 +80,51 @@ function DispatchForm({
   );
 }
 
+const outcomeCount = {
+  approve: "{count} approved",
+  decline: "{count} declined",
+  refer: "{count} referred",
+} as const;
+
 function DispatchSummary({ run }: { readonly run: Run }) {
+  const { t, dateTime, cost, seconds, text } = useLocale();
   return (
     <>
       <dl className="run-facts">
         <div>
-          <dt>Started</dt>
+          <dt>{t("Started")}</dt>
           <dd>
             <time dateTime={run.started_at}>{dateTime(run.started_at)}</time>
           </dd>
         </div>
         <div>
-          <dt>Use time</dt>
+          <dt>{t("Use time")}</dt>
           <dd className="numeric">{seconds(run.seconds)}</dd>
         </div>
         <div>
-          <dt>Model cost</dt>
+          <dt>{t("Model cost")}</dt>
           <dd className="numeric">{cost(run.cost)}</dd>
         </div>
         <div>
-          <dt>Claims</dt>
+          <dt>{t("Claims")}</dt>
           <dd className="numeric">{run.items.length}</dd>
         </div>
       </dl>
-      <div className="dispatch-outcomes" aria-label="Dispatch outcomes">
+      <div className="dispatch-outcomes" aria-label={t("Dispatch outcomes")}>
         {(Object.keys(outcomes) as Outcome[]).map((outcome) => (
           <Badge
             key={outcome}
             tone={outcome}
-            text={`${String(run.outcomes[outcome])} ${outcomes[outcome].toLowerCase()}`}
+            text={t(outcomeCount[outcome], { count: run.outcomes[outcome] })}
           />
         ))}
       </div>
-      {run.stop_reason && <p className="muted">{run.stop_reason}</p>}
+      {run.stop_reason && <p className="muted">{text(run.stop_reason)}</p>}
       {run.missing_usage > 0 && (
         <p className="muted">
-          Cost unavailable for {run.missing_usage} model replies.
+          {t("Cost unavailable for {count} model replies.", {
+            count: run.missing_usage,
+          })}
         </p>
       )}
     </>
@@ -128,27 +132,28 @@ function DispatchSummary({ run }: { readonly run: Run }) {
 }
 
 function DispatchClaims({ run }: { readonly run: Run }) {
+  const { t, dateTime, status, outcome, money, seconds, cost } = useLocale();
   return (
     <div
       className="table-scroll run-table-scroll"
       role="region"
-      aria-label="Dispatch claims"
+      aria-label={t("Dispatch claims")}
     >
       <table className="data-table">
         <thead>
           <tr>
-            <th scope="col">Claim</th>
-            <th scope="col">Status</th>
-            <th scope="col">Decision</th>
+            <th scope="col">{t("Claim")}</th>
+            <th scope="col">{t("Status")}</th>
+            <th scope="col">{t("Decision")}</th>
             <th scope="col" className="amount">
-              Payout
+              {t("Payout")}
             </th>
-            <th scope="col">Started</th>
+            <th scope="col">{t("Started")}</th>
             <th scope="col" className="amount">
-              Work time
+              {t("Work time")}
             </th>
             <th scope="col" className="amount">
-              Model cost
+              {t("Model cost")}
             </th>
           </tr>
         </thead>
@@ -161,12 +166,12 @@ function DispatchClaims({ run }: { readonly run: Run }) {
                 </a>
               </th>
               <td>
-                <Badge tone={item.status} text={statuses[item.status]} />
+                <Badge tone={item.status} text={status(item.status)} />
               </td>
               <td>
                 <Badge
                   tone={item.outcome ?? "no_decision"}
-                  text={item.outcome ? outcomes[item.outcome] : "No decision"}
+                  text={outcome(item.outcome)}
                 />
               </td>
               <td className="numeric">
@@ -204,19 +209,22 @@ export function QueueRun({
   readonly available: boolean;
   readonly refresh: () => void;
 }) {
+  const { t, label } = useLocale();
   const running = run?.status === "running" && !run.recoverable;
   return (
     <section className="panel table-panel" aria-labelledby="run-heading">
       <div className="panel-heading dispatch-heading">
         <div>
-          <h2 id="run-heading">Dispatch</h2>
+          <h2 id="run-heading">{t("Dispatch")}</h2>
           {run && (
             <div className="dispatch-status" role="status">
               <Badge
                 tone={run.recoverable ? "needs_handler" : runTone[run.status]}
-                text={run.recoverable ? "Recovery needed" : label(run.status)}
+                text={
+                  run.recoverable ? t("Recovery needed") : label(run.status)
+                }
               />
-              <span>{run.concurrency} agents</span>
+              <span>{t("{count} agents", { count: run.concurrency })}</span>
             </div>
           )}
         </div>
@@ -231,8 +239,8 @@ export function QueueRun({
       ) : (
         <p className="empty">
           {available
-            ? "Start a dispatch to process eligible claims."
-            : "No claims are ready for dispatch."}
+            ? t("Start a dispatch to process eligible claims.")
+            : t("No claims are ready for dispatch.")}
         </p>
       )}
       {!!run?.items.length && <DispatchClaims run={run} />}

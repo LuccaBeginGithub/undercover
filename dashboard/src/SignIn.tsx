@@ -1,8 +1,11 @@
+import { LanguageToggle } from "./i18n/Language";
+import { useLocale } from "./i18n/locale";
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "./api";
 import { auth, HandlerContext, type SessionHandler } from "./auth";
 
 export function SignIn({ children }: { readonly children: ReactNode }) {
+  const { t, text } = useLocale();
   const [handler, setHandler] = useState<SessionHandler>();
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -47,9 +50,13 @@ export function SignIn({ children }: { readonly children: ReactNode }) {
       </HandlerContext.Provider>
     );
   }
-  if (auth && !ready) return <main role="status">Checking your session…</main>;
+  if (auth && !ready)
+    return <main role="status">{t("Checking your session…")}</main>;
   return (
     <main className="signin">
+      <div className="signin-language">
+        <LanguageToggle />
+      </div>
       <form
         className="panel"
         onSubmit={(event) => {
@@ -74,8 +81,8 @@ export function SignIn({ children }: { readonly children: ReactNode }) {
             });
         }}
       >
-        <h1>UnderCover sign-in</h1>
-        <label htmlFor="email">Email address</label>
+        <h1>{t("UnderCover sign-in")}</h1>
+        <label htmlFor="email">{t("Email address")}</label>
         <input
           id="email"
           name="email"
@@ -83,7 +90,7 @@ export function SignIn({ children }: { readonly children: ReactNode }) {
           autoComplete="username"
           required
         />
-        <label htmlFor="password">Password</label>
+        <label htmlFor="password">{t("Password")}</label>
         <input
           id="password"
           name="password"
@@ -92,10 +99,12 @@ export function SignIn({ children }: { readonly children: ReactNode }) {
           required
         />
         <button className="primary" disabled={!auth || busy}>
-          Sign in
+          {t("Sign in")}
         </button>
         {(!auth || error) && (
-          <p role="alert">{error || "Handler sign-in is not configured."}</p>
+          <p role="alert">
+            {text(error || "Handler sign-in is not configured.")}
+          </p>
         )}
       </form>
     </main>

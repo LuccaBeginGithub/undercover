@@ -1,3 +1,4 @@
+import { useLocale } from "./i18n/locale";
 export interface Version {
   id: number;
   reason: string;
@@ -27,13 +28,14 @@ function diffClass(line: string) {
 
 export function Diff({
   value,
-  label = "Changes",
+  label,
 }: {
   readonly value: string;
   readonly label?: string;
 }) {
+  const { t } = useLocale();
   return (
-    <pre className="diff" aria-label={label}>
+    <pre className="diff" aria-label={label ?? t("Changes")}>
       {value.split("\n").map((line, index) => (
         <code key={String(index) + line} className={diffClass(line)}>
           {line || " "}
@@ -44,18 +46,22 @@ export function Diff({
 }
 
 export function VersionDetails({ version }: { readonly version: Version }) {
+  const { t, effort, localDateTime } = useLocale();
   return (
     <>
       <p>{version.reason}</p>
       {version.model && (
         <p>
-          {version.model} · {version.reasoning_effort} reasoning
+          {version.model} ·{" "}
+          {t("{effort} reasoning", {
+            effort: effort(version.reasoning_effort ?? ""),
+          })}
         </p>
       )}
       {version.approved_at && (
         <p>
-          Approved by {version.approved_by} ·{" "}
-          {new Date(version.approved_at).toLocaleString()}
+          {t("Approved by {name}", { name: version.approved_by ?? "—" })} ·{" "}
+          {localDateTime(version.approved_at)}
         </p>
       )}
       <Diff
@@ -72,26 +78,27 @@ export function CurrentConfiguration({
   readonly value: ClaimConfiguration;
   readonly showInstructions: boolean;
 }) {
+  const { t, effort } = useLocale();
   return (
     <section className="panel" aria-labelledby="current-configuration">
-      <h2 id="current-configuration">Current configuration</h2>
+      <h2 id="current-configuration">{t("Current configuration")}</h2>
       <dl className="facts">
         <div>
-          <dt>Version</dt>
+          <dt>{t("Version")}</dt>
           <dd className="identifier">{value.id}</dd>
         </div>
         <div>
-          <dt>Reasoning effort</dt>
-          <dd>{value.reasoning_effort}</dd>
+          <dt>{t("Reasoning effort")}</dt>
+          <dd>{effort(value.reasoning_effort)}</dd>
         </div>
         <div>
-          <dt>Configured model</dt>
+          <dt>{t("Configured model")}</dt>
           <dd>{value.model}</dd>
         </div>
       </dl>
       <details open={showInstructions || undefined}>
-        <summary>Claim agent instructions</summary>
-        <Diff value={value.instructions} label="Instructions" />
+        <summary>{t("Claim agent instructions")}</summary>
+        <Diff value={value.instructions} label={t("Instructions")} />
       </details>
     </section>
   );

@@ -16,6 +16,8 @@ Configure `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in `.env` and 
 
 Open [the claims queue](http://localhost:5173) or [the API documentation](http://127.0.0.1:8000/docs).
 
+Choose **中文** or **EN** on the sign-in page or in the workspace header. The browser remembers the choice. Navigation, forms, status labels, date displays and Copilot controls use the selected language. Customer evidence, policy wording, saved decision explanations and conversation messages remain in their original language. Copilot's suggested questions use the selected language, and both versions of the pilot report prompt run the same deterministic check.
+
 Set the same random `UNDERCOVER_API_KEY` of at least 32 characters in the backend and agent environments. The agent service requires it to start. The dashboard uses Supabase sign-in for all claim data and handler actions, and the CLI uses the service key for its single-claim request. The backend health check is open.
 
 Set `OPENROUTER_API_KEY` in `.env`. The default is `deepseek/deepseek-v4.1-flash-1017` at low reasoning effort. Set `MODEL_NAME` in the project’s `.env` to select a tool-capable OpenRouter model. An empty or missing entry uses DeepSeek. Set the Langfuse public key, secret key and base URL to record each claim attempt in a session. Dispatch and evaluation work includes the run ID as a trace tag.

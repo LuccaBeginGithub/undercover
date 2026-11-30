@@ -34,6 +34,7 @@ REPORT = re.compile(
     r"(?:check|assess|verify|report on)\b).*\bsuccess criteria\b",
     re.I,
 )
+REPORT_ZH = re.compile(r"我们达到了约定的试点成功标准吗[？?]?")
 COUNT = re.compile(
     r"(?<![\w.,+-])(-?\d+(?:[.,]\d+)?)\s+(?:claim\s+)?agents?\b",
     re.I,
@@ -94,7 +95,7 @@ def claim_intent(message: str, previous: str | None, *, sending_back: bool) -> I
 
 def requested(message: str, previous: str | None) -> Intent:
     request = POLITE.sub("", message.strip())
-    if REPORT.search(request):
+    if REPORT.search(request) or REPORT_ZH.fullmatch(request):
         return Intent(
             ActivityGrant(
                 name="start_evaluation", dataset="held_out", wait=True, report=True

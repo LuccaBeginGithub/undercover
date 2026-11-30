@@ -1,3 +1,4 @@
+import { useLocale } from "./i18n/locale";
 import { useEffect, useRef, type ReactNode } from "react";
 
 export function ChangeDialog({
@@ -13,6 +14,7 @@ export function ChangeDialog({
   readonly children: ReactNode;
   readonly disabled?: boolean;
 }) {
+  const { t } = useLocale();
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     ref.current?.showModal();
@@ -23,7 +25,7 @@ export function ChangeDialog({
       {children}
       <div className="queue-actions">
         <button type="button" className="secondary" onClick={cancel}>
-          Cancel
+          {t("Cancel")}
         </button>
         <button
           type="button"
@@ -31,7 +33,7 @@ export function ChangeDialog({
           disabled={disabled}
           onClick={confirm}
         >
-          Confirm
+          {t("Confirm")}
         </button>
       </div>
     </dialog>

@@ -1,3 +1,4 @@
+import { useLocale } from "./i18n/locale";
 import { useState } from "react";
 import { api, useResource } from "./api";
 import { useHandler } from "./auth";
@@ -6,7 +7,6 @@ import { CurrentConfiguration, type ClaimConfiguration } from "./Configuration";
 import { ImprovementHistory, Recipes } from "./ImprovementHistory";
 import { RoundDetails, RoundStatus, type Round } from "./ImprovementRound";
 import { Notice } from "./Shared";
-import { dateTime, money } from "./claims";
 import { Icon } from "./Icon";
 
 interface Overview {
@@ -19,14 +19,24 @@ interface Overview {
 const load = () => api<Overview>("improvement/overview");
 const pollDelay = (value?: Overview) => (value?.round ? 1500 : 0);
 
-type Intent = "start" | "stop" | "approve" | "reject";
+const intentTitles = {
+  start: "Start round?",
+  stop: "Stop round?",
+  approve: "Approve proposal?",
+  reject: "Reject proposal?",
+} as const;
+type Intent = keyof typeof intentTitles;
 
 function RoundPermission({ limit }: { readonly limit?: number }) {
+  const { t, money } = useLocale();
   const threshold =
-    limit === undefined ? "the approval limit" : money(limit / 100);
+    limit === undefined ? t("the approval limit") : money(limit / 100);
   return (
     <p className="permission-note">
-      Only handlers who can sign off payouts over {threshold} can start a round.
+      {t(
+        "Only handlers who can sign off payouts over {limit} can start a round.",
+        { limit: threshold },
+      )}
     </p>
   );
 }
@@ -74,6 +84,7 @@ function ProposalActions({
 }: {
   readonly setIntent: (intent: Intent) => void;
 }) {
+  const { t } = useLocale();
   return (
     <div className="trial-actions">
       <button
@@ -82,7 +93,7 @@ function ProposalActions({
           setIntent("approve");
         }}
       >
-        Approve proposal
+        {t("Approve proposal")}
       </button>
       <button
         className="secondary"
@@ -90,7 +101,7 @@ function ProposalActions({
           setIntent("reject");
         }}
       >
-        Reject proposal
+        {t("Reject proposal")}
       </button>
     </div>
   );
@@ -103,12 +114,13 @@ function ActiveRound({
   readonly round: Round;
   readonly setIntent: (intent: Intent) => void;
 }) {
+  const { t, dateTime } = useLocale();
   const senior = useHandler()?.can_approve_over_limit;
   return (
     <div className="open-round">
       <div className="section-head">
         <div>
-          <h3>Current round</h3>
+          <h3>{t("Current round")}</h3>
           <time className="muted" dateTime={round.started_at}>
             {dateTime(round.started_at)}
           </time>
@@ -135,6 +147,7 @@ function RoundControl({
   readonly active: boolean;
   readonly setIntent: (intent: Intent) => void;
 }) {
+  const { t } = useLocale();
   return active ? (
     <button
       className="secondary"
@@ -142,7 +155,7 @@ function RoundControl({
         setIntent("stop");
       }}
     >
-      Stop round
+      {t("Stop round")}
     </button>
   ) : (
     <button
@@ -152,12 +165,13 @@ function RoundControl({
         setIntent("start");
       }}
     >
-      Start round
+      {t("Start round")}
     </button>
   );
 }
 
 export function Improvement() {
+  const { t } = useLocale();
   const { data, error, refresh } = useResource(load, pollDelay);
   const handler = useHandler();
   const senior = handler?.can_approve_over_limit;
@@ -175,27 +189,31 @@ export function Improvement() {
     <div className="stack dashboard-page improvement">
       <header className="page-title">
         <div>
-          <h1>Improvement</h1>
-          <p>Try and review changes that improve claim agent accuracy.</p>
+          <h1>{t("Improvement")}</h1>
+          <p>
+            {t("Try and review changes that improve claim agent accuracy.")}
+          </p>
         </div>
         <button
           className="icon-button refresh-button"
           type="button"
-          aria-label="Refresh improvement"
-          title="Refresh improvement"
+          aria-label={t("Refresh improvement")}
+          title={t("Refresh improvement")}
           onClick={update}
         >
           <Icon name="refresh" />
         </button>
       </header>
       {message && <Notice message={message} retry={update} />}
-      {!data && !message && <p role="status">Loading agent overview…</p>}
+      {!data && !message && <p role="status">{t("Loading agent overview…")}</p>}
       {data && (
         <>
           {!senior && <RoundPermission limit={data.approval_limit_cents} />}
           {!data.enabled && (
             <p className="permission-note">
-              Improvement rounds require a model and judge with grading enabled.
+              {t(
+                "Improvement rounds require a model and judge with grading enabled.",
+              )}
             </p>
           )}
           <ImprovementHistory
@@ -227,17 +245,18 @@ export function ConfigurationPage({
 }: {
   readonly showInstructions?: boolean;
 }) {
+  const { t } = useLocale();
   const { data, error, refresh } = useResource(load);
   return (
     <div className="stack dashboard-page">
       <header className="page-title">
         <div>
-          <h1>Configuration</h1>
-          <p>Review the active claim agent model and instructions.</p>
+          <h1>{t("Configuration")}</h1>
+          <p>{t("Review the active claim agent model and instructions.")}</p>
         </div>
       </header>
       {error && <Notice message={error} retry={refresh} />}
-      {!data && !error && <p role="status">Loading configuration…</p>}
+      {!data && !error && <p role="status">{t("Loading configuration…")}</p>}
       {data && (
         <CurrentConfiguration
           value={data.current}
@@ -245,7 +264,8 @@ export function ConfigurationPage({
         />
       )}
       <a className="text-link" href="#improvement">
-        See versions tried in Improvement <Icon name="arrow-right" />
+        {t("See versions tried in Improvement")}
+        <Icon name="arrow-right" />
       </a>
     </div>
   );
@@ -256,11 +276,12 @@ function RoundDialog({
 }: {
   readonly action: ReturnType<typeof useRoundAction>;
 }) {
+  const { t } = useLocale();
   const { intent, setIntent, reason, setReason, busy, act } = action;
   if (!intent) return null;
   return (
     <ChangeDialog
-      title={`${intent[0].toUpperCase()}${intent.slice(1)} ${intent === "start" || intent === "stop" ? "round" : "proposal"}?`}
+      title={t(intentTitles[intent])}
       disabled={busy || (intent === "reject" && !reason.trim())}
       confirm={() => {
         void act();
@@ -271,7 +292,7 @@ function RoundDialog({
     >
       {intent === "reject" ? (
         <label>
-          Reason for rejection
+          {t("Reason for rejection")}
           <textarea
             value={reason}
             onChange={(event) => {
@@ -282,11 +303,15 @@ function RoundDialog({
       ) : (
         <p>
           {intent === "approve" &&
-            "The improver will resume with your approval."}
+            t("The improver will resume with your approval.")}
           {intent === "start" &&
-            "The improver will use the current configuration and Settings to evaluate and propose changes."}
+            t(
+              "The improver will use the current configuration and Settings to evaluate and propose changes.",
+            )}
           {intent === "stop" &&
-            "The round and any evaluation it started will stop. Saved reviews and results will stay in the round history."}
+            t(
+              "The round and any evaluation it started will stop. Saved reviews and results will stay in the round history.",
+            )}
         </p>
       )}
     </ChangeDialog>

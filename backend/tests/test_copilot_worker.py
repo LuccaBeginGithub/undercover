@@ -632,8 +632,15 @@ def test_wait_keeps_its_id_and_expires_without_model(monkeypatch):
 
 
 @pytest.mark.parametrize("result", ["finished", "stopped", "running", "refused"])
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Are we meeting the success criteria we agreed?",
+        "我们达到了约定的试点成功标准吗？",
+    ],
+)
 def test_pilot_report_uses_full_held_out_scores_and_audit(
-    connected_copilot, monkeypatch, result
+    connected_copilot, monkeypatch, result, question
 ):
     api, worker, _ = connected_copilot
     settings = api.get("/api/settings").json()["values"]
@@ -681,7 +688,7 @@ def test_pilot_report_uses_full_held_out_scores_and_audit(
         api.post("/api/dispatches", json={"concurrency": 1}).raise_for_status()
     path = open_chat(api)
     with worker():
-        send(api, path, "Are we meeting the success criteria we agreed?")
+        send(api, path, question)
     [turn] = api.get(path).json()["turns"]
     assert turn["calls"] == 0
     report = turn["report"]

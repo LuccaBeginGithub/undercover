@@ -3,9 +3,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import Reply from "./CopilotReply";
 import { CopilotRun } from "./CopilotRun";
 import type { Turn } from "./copilot";
+import { LanguageProvider, LanguageToggle } from "./i18n/Language";
 
 afterEach(() => {
   cleanup();
+  localStorage.removeItem("undercover-language");
 });
 
 const turn: Turn = {
@@ -99,6 +101,41 @@ it("renders saved measures and unavailable figures", () => {
   expect(
     screen.getByRole("link", { name: "Open evaluation" }).getAttribute("href"),
   ).toBe("#scoreboard/run-check");
+});
+
+it("translates the report and tool labels during a language switch", () => {
+  const done: Turn = {
+    ...turn,
+    status: "done",
+    answer: "All three pilot success criteria are met.",
+    report: {
+      criteria: [
+        {
+          criterion: "Payments over the limit",
+          target: "All above $1,000.00 signed off",
+          actual: "2 of 2 signed off",
+          met: true,
+        },
+      ],
+      detail: null,
+      evaluation_id: "saved-report",
+    },
+  };
+  render(
+    <LanguageProvider>
+      <LanguageToggle />
+      <CopilotRun turn={done} disabled={false} onConfirm={vi.fn()} />
+    </LanguageProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Language · 中文" }));
+  expect(screen.getByRole("table", { name: "试点成功标准" })).toBeDefined();
+  expect(screen.getByText("超过 $1,000.00 的付款全部签核")).toBeDefined();
+  expect(screen.getByText("2 笔中已签核 2 笔")).toBeDefined();
+  expect(screen.getByText("已达标")).toBeDefined();
+  expect(screen.getByText("读取条款").getAttribute("title")).toBe(
+    "read_section",
+  );
+  expect(screen.getByText("Source was unavailable.")).toBeDefined();
 });
 
 it("keeps retrieved records visible when Copilot cannot finish its reply", () => {

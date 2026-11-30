@@ -1,6 +1,6 @@
+import { useLocale } from "./i18n/locale";
 import { Fragment, useId, useState, type ReactNode } from "react";
 import { api, useResource } from "./api";
-import { dateTime } from "./claims";
 import { VersionDetails, type Version } from "./Configuration";
 import {
   RoundDetails,
@@ -98,6 +98,7 @@ function VersionsTried({
   readonly history: History;
   readonly current: number;
 }) {
+  const { t } = useLocale();
   const candidates = new Map(
     history.rounds.flatMap((round) =>
       round.candidate === null ? [] : [[round.candidate, round]],
@@ -109,27 +110,29 @@ function VersionsTried({
   );
   if (!versions.length)
     return (
-      <p className="empty">No version tried yet. Start a round to try one.</p>
+      <p className="empty">
+        {t("No version tried yet. Start a round to try one.")}
+      </p>
     );
 
   return (
     <HistoryTable
-      name="Versions tried table"
+      name={t("Versions tried table")}
       columns={[
-        "Version",
-        "What changed",
-        "Held-out accuracy",
-        "Grade",
-        "Verdict",
+        t("Version"),
+        t("What changed"),
+        t("Held-out accuracy"),
+        t("Grade"),
+        t("Verdict"),
       ]}
       rows={versions.map((version) => {
         const verdict = candidates.get(version.id)?.verdict;
         const accuracy = version.held_out?.accuracy;
         return {
           id: String(version.id),
-          title: "Version " + String(version.id),
+          title: t("Version {number}", { number: version.id }),
           marker: version.id === current && (
-            <Badge tone="in_progress" text="Current" />
+            <Badge tone="in_progress" text={t("Current")} />
           ),
           cells: [
             <span className="wrap-cell">{version.reason}</span>,
@@ -145,16 +148,25 @@ function VersionsTried({
 }
 
 function SavedRounds({ rounds }: { readonly rounds: Round[] }) {
+  const { t, dateTime } = useLocale();
   return (
     <HistoryTable
-      name="Past rounds"
-      columns={["Started", "Status", "Candidate", "Spent", "Verdict"]}
+      name={t("Past rounds")}
+      columns={[
+        t("Started"),
+        t("Status"),
+        t("Candidate"),
+        t("Spent"),
+        t("Verdict"),
+      ]}
       rows={rounds.map((round) => ({
         id: round.id,
         title: dateTime(round.started_at),
         cells: [
           <RoundStatus round={round} />,
-          round.candidate ? "Version " + String(round.candidate) : "—",
+          round.candidate
+            ? t("Version {number}", { number: round.candidate })
+            : "—",
           <span className="table-number">{cost(round.cost)}</span>,
           round.verdict ? <VerdictLabel verdict={round.verdict} /> : "—",
         ],
@@ -175,17 +187,18 @@ export function ImprovementHistory({
   readonly round?: ReactNode;
   readonly controls?: ReactNode;
 }) {
+  const { t } = useLocale();
   const { data, error, refresh } = useResource(loadHistory, 0, revision);
   return (
     <>
       <section className="panel table-panel" aria-labelledby="versions-tried">
         <div className="panel-heading">
-          <h2 id="versions-tried">Versions tried</h2>
+          <h2 id="versions-tried">{t("Versions tried")}</h2>
         </div>
         {error && <Notice message={error} retry={refresh} />}
         {!data && !error && (
           <p className="empty" role="status">
-            Loading versions…
+            {t("Loading versions…")}
           </p>
         )}
         {data && <VersionsTried history={data} current={current} />}
@@ -195,15 +208,16 @@ export function ImprovementHistory({
         aria-labelledby="improvement-rounds"
       >
         <div className="panel-heading">
-          <h2 id="improvement-rounds">Rounds</h2>
+          <h2 id="improvement-rounds">{t("Rounds")}</h2>
           {controls}
         </div>
         {round}
         {data && data.rounds.length > 0 && <SavedRounds rounds={data.rounds} />}
         {!round && data?.rounds.length === 0 && (
           <p className="empty">
-            No rounds yet. A round evaluates the current claim agent and
-            proposes a change for a handler to review.
+            {t(
+              "No rounds yet. A round evaluates the current claim agent and proposes a change for a handler to review.",
+            )}
           </p>
         )}
       </section>
@@ -212,6 +226,7 @@ export function ImprovementHistory({
 }
 
 export function Recipes({ revision }: { readonly revision: string }) {
+  const { t } = useLocale();
   const { data, error, refresh } = useResource(loadRecipes, 0, revision);
   return (
     <section
@@ -220,42 +235,43 @@ export function Recipes({ revision }: { readonly revision: string }) {
     >
       <div className="panel-heading">
         <div>
-          <h2 id="improvement-recipes">Recipes</h2>
+          <h2 id="improvement-recipes">{t("Recipes")}</h2>
           <p className="muted">
-            The steps the improver follows in each round. A round may propose a
-            new recipe for the next.
+            {t(
+              "The steps the improver follows in each round. A round may propose a new recipe for the next.",
+            )}
           </p>
         </div>
       </div>
       {error && <Notice message={error} retry={refresh} />}
       {!data && !error && (
         <p className="empty" role="status">
-          Loading recipes…
+          {t("Loading recipes…")}
         </p>
       )}
       {data && (
         <HistoryTable
-          name="Recipe versions"
+          name={t("Recipe versions")}
           columns={[
-            "Recipe",
-            "What changed",
-            "Reason",
-            "Proposed by",
-            "Approved by",
+            t("Recipe"),
+            t("What changed"),
+            t("Reason"),
+            t("Proposed by"),
+            t("Approved by"),
           ]}
           rows={data.versions.map((version) => ({
             id: String(version.id),
-            title: "Recipe " + String(version.id),
+            title: t("Recipe {number}", { number: version.id }),
             marker: version.id === data.current && (
-              <Badge tone="in_progress" text="Current" />
+              <Badge tone="in_progress" text={t("Current")} />
             ),
             cells: [
               version.parent
-                ? "Revision of recipe " + String(version.parent)
-                : "Initial recipe",
+                ? t("Revision of recipe {number}", { number: version.parent })
+                : t("Initial recipe"),
               <span className="wrap-cell">{version.reason}</span>,
-              version.proposed_by ? "Improver" : "Claims team",
-              version.approved_by ?? "No approval required",
+              version.proposed_by ? t("Improver") : t("Claims team"),
+              version.approved_by ?? t("No approval required"),
             ],
             details: () => <VersionDetails version={version} />,
           }))}
