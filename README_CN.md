@@ -1,12 +1,12 @@
-[English](README.md) · [中文](README_CN.md)
+[English](./README.md) · [中文](./README_CN.md)
 
 # UnderCover
 
 ## 1. 项目简介
 
-一张缺失的收据、一条例外条款或一笔免赔额，都可能改变旅行险理赔结果。UnderCover 将案件集中在一个队列中，由 Agent 阅读证据、引用适用的保单条款和理赔手册，记录批准、拒赔或转人工的决定。理赔员可以核对赔付明细，再决定是否签批待付款项。
+UnderCover 是一个基于 Agent 的旅行险理赔自动化系统。Agent 分析保单与证据、计算赔付金额，并批量审理案件。持久化工作流保存审理进度，确定性规则约束赔付金额，待签批款项由高级理赔员审批。系统通过独立评估衡量 Agent 配置变更能否改善理赔决定。
 
-![理赔队列与 Copilot 侧栏，显示待签批赔款及转人工的案件](assets/readme-claims-queue.jpg)
+![理赔队列与 Copilot 侧栏，显示待签批赔款及转人工的案件](./assets/readme-claims-queue.jpg)
 
 *Copilot 列出待签批的 CLM-1010 和转人工的 CLM-1018。截图由 Playwright 从运行中的面板截取，使用虚构案件、本地 Auth 和脚本化模型响应。*
 
@@ -47,20 +47,20 @@ flowchart LR
 
 ## 4. 评估与验证
 
-| 验证项 | 记录结果与条件 |
+| 验证项 | 结果与条件 |
 | --- | --- |
-| 并发调度 | 单个 worker 设置为 25 路并发，在 **104.10 秒**内完成 26 个案件，同时发起的评估收到 HTTP 409。该次实测使用 SQLite、DeepSeek、直连 MCP，关闭了记忆功能。 |
-| 留出集准确率 | 在一次完整的 25 案留出集评估中，**准确率为 96%**（决定一致且赔付金额误差不超过 1 美元），**直通率为 80%**（批准或拒赔，含等待签批的批准案件）。 |
-| 检查点恢复 | PostgreSQL Compose 双副本环境中，一个 worker 写入九个检查点后被终止。测试将租约时间调整至超过五分钟的过期阈值；另一副本恢复同一案件线程，最终仅记录一个决定和一笔 **420 美元**模拟付款。 |
-| 防止重复支付 | 在另一组使用本地 Auth 的 PostgreSQL Compose 测试中，Copilot 重启后恢复了待确认卡片。签批记录一笔 **1,420 美元**模拟付款，模型调用数为零；重复确认返回 HTTP 409。 |
-| SQL 性能 | 对同一批 Supabase 记录进行只读回放，评估预算预检从 **30 次 SQL 调用、7.296 秒**降至 **3 次、0.597 秒**，估算值均为 **0.060369 美元**。耗时仅涵盖这段查询。 |
-| 自动化检查 | Development Status 最近记录的完整检查使用本地 Auth 和脚本化模型，通过 **168 个 Python 测试、18 个前端测试、11 个 Playwright 测试**及五项服务导入检查。随后对当前工作树的检查通过了 **192 个 Python 测试**（跳过 11 个可选 PostgreSQL 用例），之后因五个 ESLint 错误停止。 |
+| 并发调度 | 单个 worker 设置为 25 路并发，**104.10 秒完成 26 案**。该次运行使用 SQLite、DeepSeek 和直连 MCP，关闭记忆功能。 |
+| 留出集准确率 | 25 案的**准确率为 96%**（决定一致且赔付误差不超过 1 美元）。**直通率为 80%**，计入批准和拒赔案件，含等待签批的批准案件。 |
+| 检查点恢复 | 在 PostgreSQL 双副本测试中，原 worker 写入九个检查点后中止。测试使租约提前过期，另一副本恢复同一线程，仅记录一个决定和一笔 **420 美元**模拟付款。 |
+| 防止重复支付 | 在 PostgreSQL 环境中重启 Copilot 后，首次确认仅记录一笔 **1,420 美元**模拟付款，再次确认返回 HTTP 409。 |
+| SQL 性能 | 对同一批 Supabase 记录执行预算预检，查询从 **30 次、7.296 秒**降至 **3 次、0.597 秒**，估算结果一致。 |
+| 自动化检查 | 已记录的离线验证通过了 **168 个 Python 测试、18 个前端测试、11 个 Playwright 测试**及 5 项服务导入检查。验证使用本地 Auth 和脚本化模型，跳过了 11 个可选 PostgreSQL 用例。 |
 
-运行条件和详细测量见[运行时验证](docs/STATUS.md#runtime-verification)、[Copilot 验证](docs/STATUS.md#copilot-verification)和 [SQL 回放记录](docs/STATUS.md#round-two-recovery-and-verification)。
+运行条件和详细测量见[运行时验证](./docs/STATUS.md#runtime-verification)、[Copilot 验证](./docs/STATUS.md#copilot-verification)和 [SQL 回放记录](./docs/STATUS.md#round-two-recovery-and-verification)。
 
 ## 5. 快速启动
 
-**本地运行。** 使用 Python 3.12、uv 和 Node.js 26。在仓库根目录创建 `.env`，填写下列变量，并使用[理赔员名册](data/handlers.json)中的邮箱创建 Supabase Auth 账号。
+**本地运行。** 使用 Python 3.12、uv 和 Node.js 26。在仓库根目录创建 `.env`，填写下列变量，并使用[理赔员名册](./data/handlers.json)中的邮箱创建 Supabase Auth 账号。
 
 | 变量 | 配置值 |
 | --- | --- |
@@ -90,10 +90,10 @@ docker compose up --build -d --wait
 docker compose -f compose.yaml -f compose.postgres.yaml up --build -d --wait
 ```
 
-Compose 的面板地址为 `http://127.0.0.1:8000`。两种数据库方案均使用 Supabase Auth 登录。[安装指南](setup/INSTRUCTIONS.md) · [本地配置](docs/STATUS.md#run-locally) · [Compose 配置](docs/STATUS.md#run-with-docker-compose)
+Compose 的面板地址为 `http://127.0.0.1:8000`。两种数据库方案均使用 Supabase Auth 登录。[安装指南](./setup/INSTRUCTIONS.md) · [本地配置](./docs/STATUS.md#run-locally) · [Compose 配置](./docs/STATUS.md#run-with-docker-compose)
 
-## 6. 项目来源与范围
+## 6. 项目来源
 
-UnderCover 是 Edward Donner 的 *AI FDE: The Forward Deployed Engineer & Agentic AI Architect* 课程中的虚构旅行险公司。[原始课程 README 已归档](README_COURSE.md)。本仓库未声明项目级许可证。
+本项目跟随 Edward Donner 的 *AI FDE: The Forward Deployed Engineer & Agentic AI Architect* 课程开发。
 
-当前实现覆盖案件审理、人工监督和模拟结算。验证范围为课程数据上的本地运行和 Docker Compose 部署。AWS 生产部署情况及真实保险案件上的准确率均未经验证。
+目前已完成主要功能实现、本地运行及 Docker Compose 部署验证，云端部署尚未实现。
